@@ -134,5 +134,14 @@ _cpp-native-run preset scenario:
         "$scenario"
 
 _record-results scenario output_dir:
-    @just rust-run {{ quote(scenario) }} > {{ quote(output_dir + "/rust.json") }}
-    @just cpp-run {{ quote(scenario) }} > {{ quote(output_dir + "/cpp.json") }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    scenario={{ quote(scenario) }}
+    output_dir={{ quote(output_dir) }}
+    workload_kind="$(jq -er '.workload.kind | strings' "$scenario")"
+
+    just rust-run "$scenario" > "$output_dir/rust.json"
+    if [[ "$workload_kind" == topic ]]; then
+        just cpp-run "$scenario" > "$output_dir/cpp.json"
+    fi

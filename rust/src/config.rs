@@ -71,12 +71,14 @@ impl Execution {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Workload {
     Topic(TopicWorkload),
+    Query(QueryWorkload),
 }
 
 impl Workload {
     fn validate(&self) -> Result<()> {
         match self {
             Self::Topic(topic) => topic.validate(),
+            Self::Query(query) => query.validate(),
         }
     }
 }
@@ -148,5 +150,28 @@ impl TopicWorkload {
     pub(crate) fn write_batch_message_limit(&self) -> usize {
         self.write_batch_target_bytes
             .div_ceil(self.message_size_bytes)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QueryWorkload {
+    pub(crate) concurrent_requests: usize,
+    pub(crate) row_count: u64,
+    pub(crate) payload_size_bytes: usize,
+}
+
+impl QueryWorkload {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.concurrent_requests > 0,
+            "concurrent_requests must be greater than zero"
+        );
+        ensure!(self.row_count > 0, "row_count must be greater than zero");
+        ensure!(
+            self.payload_size_bytes > 0,
+            "payload_size_bytes must be greater than zero"
+        );
+        Ok(())
     }
 }

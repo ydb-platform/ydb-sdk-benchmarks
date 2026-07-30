@@ -36,6 +36,7 @@
               pkgs.clang-tools
               pkgs.cmake
               pkgs.git
+              pkgs.jq
               pkgs.just
               pkgs.netcat
               pkgs.ninja

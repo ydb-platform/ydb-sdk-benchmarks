@@ -17,6 +17,7 @@ Pass another scenario when needed:
 
 ```bash
 just run baseline scenarios/topic-multi-thread.json
+just run query-baseline scenarios/query-smoke.json
 ```
 
 Each run is stored under `results/<name>-<UTC timestamp>/`. The
@@ -27,8 +28,13 @@ results/
 ├── baseline-20260731T142530Z/
 │   ├── rust.json
 │   └── cpp.json
-└── latest -> baseline-20260731T142530Z
+├── query-baseline-20260731T143012Z/
+│   └── rust.json
+└── latest -> query-baseline-20260731T143012Z
 ```
+
+Each recorded run contains results from every implementation that supports its
+workload. Rust supports Topic and Query; C++ currently supports Topic.
 
 Run only the Rust implementation and emit its result JSON on stdout:
 
@@ -43,11 +49,11 @@ nix develop .#cpp
 just cpp-run scenarios/topic-smoke.json
 ```
 
-Use `topic-smoke.json` to verify the setup. Use `topic-single-thread.json` or
-`topic-multi-thread.json` for measurements.
+Use `topic-smoke.json` or `query-smoke.json` to verify the setup. Use the
+corresponding `*-single-thread.json` or `*-multi-thread.json` scenario for
+measurements.
 
-View the latest metrics with `jq .metrics results/latest/rust.json` or
-`jq .metrics results/latest/cpp.json`.
+View the latest metrics with `jq .metrics results/latest/*.json`.
 
 ## YDB connection
 
@@ -80,7 +86,10 @@ Scenario {
     drain_timeout_seconds: integer
   }
 
-  workload {
+  workload: Topic | Query
+}
+
+Topic {
     kind: "topic"
     topic_name: string
     consumer_name: string
@@ -92,7 +101,13 @@ Scenario {
     write_batch_target_bytes: integer
     write_batch_max_delay_ms: integer
     partition_write_speed_bytes_per_second: integer
-  }
+}
+
+Query {
+    kind: "query"
+    concurrent_requests: integer
+    row_count: integer
+    payload_size_bytes: integer
 }
 ```
 
@@ -115,6 +130,7 @@ Result {
   }
 
   metrics {
+    # Topic workload
     "topic.write_ack": Latency
     "topic.end_to_end": Latency
     "topic.commit_ack": Latency
@@ -122,6 +138,12 @@ Result {
     write_bytes_per_second: number
     read_messages_per_second: number
     read_bytes_per_second: number
+
+    # Query workload
+    "query.execute": Latency
+    queries_per_second: number
+    rows_per_second: number
+    payload_bytes_per_second: number
   }
 }
 
@@ -142,6 +164,10 @@ Latency {
 - `topic.write_ack`: write submission to server acknowledgement.
 - `topic.end_to_end`: write submission to reader delivery.
 - `topic.commit_ack`: commit submission to server acknowledgement.
+- `query.execute`: generated-row query execution and full result decoding latency.
+- `queries_per_second`: completed generated-row queries per second.
+- `rows_per_second`: fully decoded result rows per second.
+- `payload_bytes_per_second`: decoded payload bytes per second.
 
 Lower latency and higher throughput are better. Compare only results produced
 from the same scenario and equivalent environments.

@@ -1,7 +1,10 @@
 mod config;
+mod connection;
 mod metrics;
 mod payload;
+mod query;
 mod result;
+mod schedule;
 mod topic;
 
 use std::env;
@@ -23,6 +26,7 @@ fn main() -> Result<()> {
 
     let result = match &scenario.workload {
         Workload::Topic(workload) => runtime.block_on(topic::run(&scenario, workload))?,
+        Workload::Query(workload) => runtime.block_on(query::run(&scenario, workload))?,
     };
     let stdout = io::stdout();
     let mut output = stdout.lock();

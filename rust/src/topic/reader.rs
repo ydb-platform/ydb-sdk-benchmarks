@@ -5,10 +5,10 @@ use tokio::task::JoinSet;
 use tokio::time::sleep_until;
 use ydb::{TopicClient, TopicReader, TopicReaderMessage, TopicReaderOptions, TopicSelector};
 
-use super::{AckLatencyStart, BenchmarkSchedule};
 use crate::config::TopicWorkload;
 use crate::metrics::LatencyRecorder;
 use crate::payload;
+use crate::schedule::{AckLatencyStart, BenchmarkSchedule};
 
 pub(super) struct ReaderMetrics {
     pub(super) end_to_end: LatencyRecorder,

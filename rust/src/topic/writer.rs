@@ -7,10 +7,10 @@ use tokio::task::JoinSet;
 use tokio::time::sleep_until;
 use ydb::{PartitioningStrategy, TopicClient, TopicWriter, TopicWriterMessage, TopicWriterOptions};
 
-use super::{AckLatencyStart, BenchmarkSchedule};
 use crate::config::TopicWorkload;
 use crate::metrics::LatencyRecorder;
 use crate::payload;
+use crate::schedule::{AckLatencyStart, BenchmarkSchedule};
 
 #[derive(Clone, Copy)]
 struct WriterTaskSettings {
