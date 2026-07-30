@@ -73,5 +73,66 @@ rust-run scenario="scenarios/topic-smoke.json":
     cargo run --quiet --release --manifest-path rust/Cargo.toml -- \
         "$scenario"
 
+# Build the release benchmark and its local YDB C++ SDK.
+cpp-build:
+    @just _cpp-native-build native
+
+# Build and run the release benchmark. Defaults to local YDB.
+cpp-run scenario="scenarios/topic-smoke.json":
+    @just _cpp-native-build native >&2
+    @just _cpp-native-run native {{ quote(scenario) }}
+
+# Run native ASan and UBSan; defaults to the one-reader smoke scenario.
+cpp-asan scenario="scenarios/topic-smoke.json":
+    @just _cpp-native-build native-asan >&2
+    @ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:symbolize=1 \
+        UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+        just _cpp-native-run native-asan {{ quote(scenario) }}
+
+# Run native TSan on AMD64.
+cpp-tsan scenario="scenarios/topic-smoke.json":
+    @if [[ "$(uname -m)" != x86_64 ]]; then \
+        echo "TSan requires a native AMD64 host; use 'just cpp-asan' on this machine" >&2; \
+        exit 2; \
+    fi
+    @just _cpp-native-build native-tsan >&2
+    @TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
+        just _cpp-native-run native-tsan {{ quote(scenario) }}
+
+_cpp-native-build preset:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd cpp
+    cmake --preset "{{ preset }}"
+    cmake --build --preset "{{ preset }}"
+    if [[ "{{ preset }}" == native ]]; then
+        ln -sfn cpp/build/native/compile_commands.json \
+            ../compile_commands.json
+    fi
+
+_cpp-native-run preset scenario:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo_root="$(git rev-parse --show-toplevel)"
+    scenario={{ quote(scenario) }}
+    if [[ ! -f "$scenario" ]]; then
+        echo "scenario does not exist: $scenario" >&2
+        exit 2
+    fi
+
+    if [[ -z "${YDB_CONNECTION_STRING:-}" ]]; then
+        export YDB_CONNECTION_STRING=grpc://localhost:2136/local
+        export YDB_ANONYMOUS_CREDENTIALS=1
+    fi
+    if [[ "$YDB_CONNECTION_STRING" == "grpc://localhost:2136/local" ]]; then
+        if ! nc -z localhost 2136 >/dev/null 2>&1; then
+            docker compose --project-directory "$repo_root" \
+                up -d --wait ydb >&2
+        fi
+    fi
+    "$repo_root/cpp/build/{{ preset }}/ydb-sdk-compare" \
+        "$scenario"
+
 _record-results scenario output_dir:
     @just rust-run {{ quote(scenario) }} > {{ quote(output_dir + "/rust.json") }}
+    @just cpp-run {{ quote(scenario) }} > {{ quote(output_dir + "/cpp.json") }}

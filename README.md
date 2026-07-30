@@ -25,7 +25,8 @@ Each run is stored under `results/<name>-<UTC timestamp>/`. The
 ```text
 results/
 ├── baseline-20260731T142530Z/
-│   └── rust.json
+│   ├── rust.json
+│   └── cpp.json
 └── latest -> baseline-20260731T142530Z
 ```
 
@@ -35,10 +36,18 @@ Run only the Rust implementation and emit its result JSON on stdout:
 just rust-run scenarios/topic-smoke.json
 ```
 
+Run only the C++ implementation and emit its result JSON on stdout:
+
+```bash
+nix develop .#cpp
+just cpp-run scenarios/topic-smoke.json
+```
+
 Use `topic-smoke.json` to verify the setup. Use `topic-single-thread.json` or
 `topic-multi-thread.json` for measurements.
 
-View the latest metrics with `jq .metrics results/latest/rust.json`.
+View the latest metrics with `jq .metrics results/latest/rust.json` or
+`jq .metrics results/latest/cpp.json`.
 
 ## YDB connection
 
@@ -80,7 +89,7 @@ Scenario {
     reader_count: integer
     message_size_bytes: integer
     max_in_flight_per_writer: integer
-    write_batch_max_messages: integer
+    write_batch_target_bytes: integer
     write_batch_max_delay_ms: integer
     partition_write_speed_bytes_per_second: integer
   }
@@ -88,6 +97,11 @@ Scenario {
 ```
 
 Ready-to-run scenarios are in [`scenarios/`](scenarios/).
+
+`write_batch_target_bytes` is a payload-byte target. Implementations whose SDK
+only exposes a message-count threshold derive it as
+`ceil(write_batch_target_bytes / message_size_bytes)`; exact wire sizes can
+differ because SDK and protocol overheads differ.
 
 ## Result schema
 

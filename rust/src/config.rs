@@ -91,7 +91,7 @@ pub(crate) struct TopicWorkload {
     pub(crate) reader_count: usize,
     pub(crate) message_size_bytes: usize,
     pub(crate) max_in_flight_per_writer: usize,
-    pub(crate) write_batch_max_messages: usize,
+    pub(crate) write_batch_target_bytes: usize,
     pub(crate) write_batch_max_delay_ms: u64,
     pub(crate) partition_write_speed_bytes_per_second: i64,
 }
@@ -127,8 +127,12 @@ impl TopicWorkload {
             "max_in_flight_per_writer must be greater than zero"
         );
         ensure!(
-            self.write_batch_max_messages > 0,
-            "write_batch_max_messages must be greater than zero"
+            self.write_batch_target_bytes > 0,
+            "write_batch_target_bytes must be greater than zero"
+        );
+        ensure!(
+            self.max_in_flight_per_writer >= self.write_batch_message_limit(),
+            "max_in_flight_per_writer must be at least the derived write batch message limit"
         );
         ensure!(
             self.write_batch_max_delay_ms > 0,
@@ -139,5 +143,10 @@ impl TopicWorkload {
             "partition_write_speed_bytes_per_second must be greater than zero"
         );
         Ok(())
+    }
+
+    pub(crate) fn write_batch_message_limit(&self) -> usize {
+        self.write_batch_target_bytes
+            .div_ceil(self.message_size_bytes)
     }
 }
