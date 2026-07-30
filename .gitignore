@@ -1,0 +1,8 @@
+.cache/
+/.direnv/
+/.envrc.local
+/compile_commands.json
+/cpp/build/
+/result.json
+/results/
+/rust/target/
