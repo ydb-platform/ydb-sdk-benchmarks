@@ -26,6 +26,14 @@ impl BenchmarkResult {
             metrics: BenchmarkMetrics::Query(metrics),
         }
     }
+
+    pub(crate) fn query_tx(scenario: Scenario, metrics: QueryTxMetrics) -> Self {
+        Self {
+            scenario,
+            implementation: Implementation::rust(),
+            metrics: BenchmarkMetrics::QueryTx(metrics),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +41,7 @@ impl BenchmarkResult {
 enum BenchmarkMetrics {
     Topic(TopicMetrics),
     Query(QueryMetrics),
+    QueryTx(QueryTxMetrics),
 }
 
 #[derive(Debug, Serialize)]
@@ -75,4 +84,13 @@ pub(crate) struct QueryMetrics {
     pub(crate) queries_per_second: f64,
     pub(crate) rows_per_second: f64,
     pub(crate) payload_bytes_per_second: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct QueryTxMetrics {
+    #[serde(rename = "query_tx.transaction")]
+    pub(crate) transaction: LatencyMetric,
+    #[serde(rename = "query_tx.end_to_end")]
+    pub(crate) end_to_end: LatencyMetric,
+    pub(crate) transactions_per_second: f64,
 }

@@ -12,7 +12,7 @@ hdrhistogram = "7.5.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.22", features = ["full"] }
-ydb = "0.17.1"
+ydb = { git = "https://github.com/ydb-platform/ydb-rs-sdk.git", rev = "82c82e57c4e37fae599d8c8273b54a39253dc5b7" }
 
 [lints.rust]
 unsafe_code = "forbid"

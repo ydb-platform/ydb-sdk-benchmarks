@@ -1,8 +1,11 @@
+#![recursion_limit = "256"]
+
 mod config;
 mod connection;
 mod metrics;
 mod payload;
 mod query;
+mod query_tx;
 mod result;
 mod schedule;
 mod topic;
@@ -27,6 +30,7 @@ fn main() -> Result<()> {
     let result = match &scenario.workload {
         Workload::Topic(workload) => runtime.block_on(topic::run(&scenario, workload))?,
         Workload::Query(workload) => runtime.block_on(query::run(&scenario, workload))?,
+        Workload::QueryTx(workload) => runtime.block_on(query_tx::run(&scenario, workload))?,
     };
     let stdout = io::stdout();
     let mut output = stdout.lock();

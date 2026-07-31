@@ -13,13 +13,9 @@ pub(crate) async fn connect(session_pool_size: Option<usize>) -> Result<Client> 
     let client = ClientBuilder::new_from_connection_string(&connection_string)
         .context("failed to parse YDB connection string")?
         .with_credentials(credentials)
-        .client()
-        .context("failed to create YDB client")?;
-
-    client
-        .wait()
+        .build()
         .await
-        .context("failed to initialize YDB client")?;
+        .context("failed to create YDB client")?;
 
     match session_pool_size {
         Some(size) => client

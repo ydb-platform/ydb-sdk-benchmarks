@@ -40,6 +40,7 @@ Run only the Rust implementation and emit its result JSON on stdout:
 
 ```bash
 just rust-run scenarios/topic-smoke.json
+just rust-run scenarios/query-tx-smoke.json
 ```
 
 Run only the C++ implementation and emit its result JSON on stdout:
@@ -49,9 +50,10 @@ nix develop .#cpp
 just cpp-run scenarios/topic-smoke.json
 ```
 
-Use `topic-smoke.json` or `query-smoke.json` to verify the setup. Use the
-corresponding `*-single-thread.json` or `*-multi-thread.json` scenario for
-measurements.
+Use a `*-smoke.json` scenario to verify the setup. Use the corresponding
+`*-single-thread.json` or `*-multi-thread.json` scenario for measurements.
+QueryTx currently has only a Rust implementation, so run its scenarios with
+`just rust-run` rather than the cross-SDK `just run` recipe.
 
 View the latest metrics with `jq .metrics results/latest/*.json`.
 
@@ -86,7 +88,7 @@ Scenario {
     drain_timeout_seconds: integer
   }
 
-  workload: Topic | Query
+  workload: Topic | Query | QueryTx
 }
 
 Topic {
@@ -107,6 +109,15 @@ Query {
     kind: "query"
     concurrent_requests: integer
     row_count: integer
+    payload_size_bytes: integer
+}
+
+QueryTx {
+    kind: "query_tx"
+    topic_name: string
+    consumer_name: string
+    table_name: string
+    concurrent_transactions: integer
     payload_size_bytes: integer
 }
 ```
@@ -144,6 +155,11 @@ Result {
     queries_per_second: number
     rows_per_second: number
     payload_bytes_per_second: number
+
+    # QueryTx workload
+    "query_tx.transaction": Latency
+    "query_tx.end_to_end": Latency
+    transactions_per_second: number
   }
 }
 
@@ -168,6 +184,23 @@ Latency {
 - `queries_per_second`: completed generated-row queries per second.
 - `rows_per_second`: fully decoded result rows per second.
 - `payload_bytes_per_second`: decoded payload bytes per second.
+- `query_tx.transaction`: transactional Topic read, stale table-row deletion,
+  timestamped successor upsert, transactional Topic write, and commit.
+- `query_tx.end_to_end`: successor transaction submission timestamp to its
+  Topic delivery in the following transaction.
+- `transactions_per_second`: successfully committed QueryTx transactions per
+  measurement second.
+
+Each QueryTx worker owns one row-and-Topic chain. A transaction reads the
+current event and commits its consumer offset, deletes the table row named by
+that event, upserts the successor row, and publishes the successor event. The
+same payload is stored in the table and Topic. It starts with the successor
+transaction submission time as an eight-byte, little-endian nanosecond offset
+from the benchmark schedule origin, followed by the successor row ID. The
+predecessor deletion keeps one live table row per worker instead of growing the
+table for the duration of the benchmark. QueryTx uses the SDK's interactive
+transaction API with retries disabled; any failed transaction fails the
+benchmark run.
 
 Lower latency and higher throughput are better. Compare only results produced
 from the same scenario and equivalent environments.

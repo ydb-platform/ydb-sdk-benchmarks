@@ -1,0 +1,17 @@
+{
+  "name": "query-tx-multi-thread",
+  "execution": {
+    "worker_threads": 4,
+    "warmup_seconds": 15,
+    "measurement_seconds": 60,
+    "drain_timeout_seconds": 30
+  },
+  "workload": {
+    "kind": "query_tx",
+    "topic_name": "sdk-compare-query-tx-multi-thread-topic",
+    "consumer_name": "sdk-compare-query-tx-consumer",
+    "table_name": "sdk-compare-query-tx-multi-thread-table",
+    "concurrent_transactions": 4,
+    "payload_size_bytes": 1024
+  }
+}

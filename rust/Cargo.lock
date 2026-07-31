@@ -2855,8 +2855,7 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 [[package]]
 name = "ydb"
 version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9250eeebf956ae07d3b36bab0b1613fd0eabe2406e1787bb8b4431ae661eea63"
+source = "git+https://github.com/ydb-platform/ydb-rs-sdk.git?rev=82c82e57c4e37fae599d8c8273b54a39253dc5b7#82c82e57c4e37fae599d8c8273b54a39253dc5b7"
 dependencies = [
  "async-trait",
  "bon",
@@ -2899,8 +2898,7 @@ dependencies = [
 [[package]]
 name = "ydb-grpc"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d80fac8d16a3821d5648822f02a0749b777667abc25a19752f4dc991884846a8"
+source = "git+https://github.com/ydb-platform/ydb-rs-sdk.git?rev=82c82e57c4e37fae599d8c8273b54a39253dc5b7#82c82e57c4e37fae599d8c8273b54a39253dc5b7"
 dependencies = [
  "pbjson",
  "pbjson-build",

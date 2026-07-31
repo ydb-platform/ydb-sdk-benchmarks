@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::payload::HEADER_SIZE_BYTES;
+use crate::query_tx;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -72,6 +73,7 @@ impl Execution {
 pub(crate) enum Workload {
     Topic(TopicWorkload),
     Query(QueryWorkload),
+    QueryTx(QueryTxWorkload),
 }
 
 impl Workload {
@@ -79,6 +81,7 @@ impl Workload {
         match self {
             Self::Topic(topic) => topic.validate(),
             Self::Query(query) => query.validate(),
+            Self::QueryTx(query_tx) => query_tx.validate(),
         }
     }
 }
@@ -171,6 +174,47 @@ impl QueryWorkload {
         ensure!(
             self.payload_size_bytes > 0,
             "payload_size_bytes must be greater than zero"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QueryTxWorkload {
+    pub(crate) topic_name: String,
+    pub(crate) consumer_name: String,
+    pub(crate) table_name: String,
+    pub(crate) concurrent_transactions: usize,
+    pub(crate) payload_size_bytes: usize,
+}
+
+impl QueryTxWorkload {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.topic_name.trim().is_empty(),
+            "topic_name must not be empty"
+        );
+        ensure!(
+            !self.consumer_name.trim().is_empty(),
+            "consumer_name must not be empty"
+        );
+        ensure!(
+            !self.table_name.trim().is_empty(),
+            "table_name must not be empty"
+        );
+        ensure!(
+            !self.table_name.contains('`'),
+            "table_name must not contain a backtick"
+        );
+        ensure!(
+            self.concurrent_transactions > 0,
+            "concurrent_transactions must be greater than zero"
+        );
+        ensure!(
+            self.payload_size_bytes >= query_tx::HEADER_SIZE_BYTES,
+            "payload_size_bytes must be at least {}",
+            query_tx::HEADER_SIZE_BYTES
         );
         Ok(())
     }
