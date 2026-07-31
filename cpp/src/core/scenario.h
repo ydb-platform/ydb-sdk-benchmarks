@@ -52,7 +52,18 @@ struct TopicWorkload {
                                    partition_write_speed_bytes_per_second)
 };
 
-using Workload = std::variant<TopicWorkload>;
+struct QueryWorkload {
+    std::size_t concurrent_requests;
+    std::uint64_t row_count;
+    std::size_t payload_size_bytes;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE(QueryWorkload,
+                                   concurrent_requests,
+                                   row_count,
+                                   payload_size_bytes)
+};
+
+using Workload = std::variant<TopicWorkload, QueryWorkload>;
 
 void to_json(nlohmann::json& value, const Workload& workload);
 void from_json(const nlohmann::json& value, Workload& workload);

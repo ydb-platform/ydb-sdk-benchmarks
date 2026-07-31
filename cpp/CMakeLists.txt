@@ -45,11 +45,15 @@ FetchContent_MakeAvailable(
 
 add_executable(ydb-sdk-compare
     src/main.cpp
+    src/core/driver.cpp
     src/core/metrics.cpp
     src/core/payload.cpp
     src/core/result.cpp
     src/core/scenario.cpp
     src/core/schedule.cpp
+    src/core/status.cpp
+    src/query/benchmark.cpp
+    src/query/worker.cpp
     src/topic/benchmark.cpp
     src/topic/fixture.cpp
     src/topic/reader.cpp
@@ -86,6 +90,7 @@ endif()
 
 target_link_libraries(ydb-sdk-compare PRIVATE
     YDB-CPP-SDK::Helpers
+    YDB-CPP-SDK::Query
     YDB-CPP-SDK::Topic
     hdr_histogram_static
     nlohmann_json::nlohmann_json

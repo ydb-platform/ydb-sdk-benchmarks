@@ -19,8 +19,8 @@ void require_header(std::size_t size, std::string_view subject) {
 
 }  // namespace
 
-std::string allocate_payload(std::size_t message_size_bytes) {
-    return std::string(message_size_bytes, static_cast<char>(fill_byte));
+std::string allocate_payload(std::size_t size_bytes) {
+    return std::string(size_bytes, static_cast<char>(fill_byte));
 }
 
 void write_timestamp(std::string& payload, std::uint64_t sent_at_ns) {

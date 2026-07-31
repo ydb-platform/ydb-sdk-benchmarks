@@ -14,6 +14,19 @@ void to_json(nlohmann::json& value, const TopicMetrics& metrics) {
     };
 }
 
+void to_json(nlohmann::json& value, const QueryMetrics& metrics) {
+    value = nlohmann::json{
+        {"query.execute", metrics.execute},
+        {"queries_per_second", metrics.queries_per_second},
+        {"rows_per_second", metrics.rows_per_second},
+        {"payload_bytes_per_second", metrics.payload_bytes_per_second},
+    };
+}
+
+void to_json(nlohmann::json& value, const BenchmarkMetrics& metrics) {
+    std::visit([&value](const auto& selected) { value = selected; }, metrics);
+}
+
 void to_json(nlohmann::json& value, const BenchmarkResult& result) {
     value = nlohmann::json{
         {"scenario", result.scenario},

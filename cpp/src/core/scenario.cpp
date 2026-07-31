@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -21,6 +22,14 @@ std::string workload_kind(const Json& value) {
         throw ScenarioError("workload.kind must be a string");
     }
     return kind.get<std::string>();
+}
+
+std::string_view serialized_workload_kind(const TopicWorkload&) {
+    return "topic";
+}
+
+std::string_view serialized_workload_kind(const QueryWorkload&) {
+    return "query";
 }
 
 bool is_blank(std::string_view value) {
@@ -71,6 +80,20 @@ void validate(const TopicWorkload& workload) {
     }
 }
 
+void validate(const QueryWorkload& workload) {
+    require_positive(workload.concurrent_requests,
+                     "workload.concurrent_requests");
+    require_positive(workload.row_count, "workload.row_count");
+    require_positive(workload.payload_size_bytes,
+                     "workload.payload_size_bytes");
+    if (workload.concurrent_requests >
+        std::numeric_limits<std::uint32_t>::max()) {
+        throw ScenarioError(
+            "workload.concurrent_requests exceeds the C++ Query session "
+            "pool limit");
+    }
+}
+
 void validate(const Workload& workload) {
     std::visit([](const auto& value) { validate(value); }, workload);
 }
@@ -86,14 +109,22 @@ void validate(const Scenario& scenario) {
 }  // namespace
 
 void to_json(Json& value, const Workload& workload) {
-    value = std::get<TopicWorkload>(workload);
-    value["kind"] = "topic";
+    std::visit(
+        [&value](const auto& selected) {
+            value = selected;
+            value["kind"] = serialized_workload_kind(selected);
+        },
+        workload);
 }
 
 void from_json(const Json& value, Workload& workload) {
     const auto kind = workload_kind(value);
     if (kind == "topic") {
         workload = value.get<TopicWorkload>();
+        return;
+    }
+    if (kind == "query") {
+        workload = value.get<QueryWorkload>();
         return;
     }
     throw ScenarioError("unsupported workload.kind '" + kind + "'");

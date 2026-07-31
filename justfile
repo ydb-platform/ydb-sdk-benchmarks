@@ -139,9 +139,5 @@ _record-results scenario output_dir:
 
     scenario={{ quote(scenario) }}
     output_dir={{ quote(output_dir) }}
-    workload_kind="$(jq -er '.workload.kind | strings' "$scenario")"
-
     just rust-run "$scenario" > "$output_dir/rust.json"
-    if [[ "$workload_kind" == topic ]]; then
-        just cpp-run "$scenario" > "$output_dir/cpp.json"
-    fi
+    just cpp-run "$scenario" > "$output_dir/cpp.json"

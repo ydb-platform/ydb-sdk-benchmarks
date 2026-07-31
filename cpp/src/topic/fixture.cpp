@@ -1,39 +1,15 @@
 #include "fixture.h"
 
-#include <ydb-cpp-sdk/client/helpers/helpers.h>
-
-#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
+
+#include "core/status.h"
 
 namespace sdk_compare {
 namespace {
-
-constexpr char connection_string_environment_variable[] =
-    "YDB_CONNECTION_STRING";
-
-NYdb::TDriverConfig driver_config_from_environment(const Execution& execution) {
-    const auto* connection_string =
-        std::getenv(connection_string_environment_variable);
-    if (connection_string == nullptr || connection_string[0] == '\0') {
-        throw std::runtime_error(
-            std::string(connection_string_environment_variable) +
-            " is not set");
-    }
-
-    auto config = NYdb::CreateFromEnvironment(connection_string);
-    config.SetClientThreadsNum(execution.worker_threads);
-    if (config.GetDatabase().empty()) {
-        throw std::runtime_error(
-            std::string(connection_string_environment_variable) +
-            " does not contain a database path");
-    }
-    return config;
-}
 
 std::string build_topic_path(const NYdb::TDriver& driver,
                              const TopicWorkload& workload) {
@@ -42,18 +18,6 @@ std::string build_topic_path(const NYdb::TDriver& driver,
         database.pop_back();
     }
     return database + '/' + workload.topic_name;
-}
-
-std::string status_error(std::string operation, const NYdb::TStatus& status) {
-    operation += " failed with YDB status ";
-    operation += std::to_string(static_cast<std::size_t>(status.GetStatus()));
-
-    const auto issues = status.GetIssues().ToString(true);
-    if (!issues.empty()) {
-        operation += ": ";
-        operation.append(issues.data(), issues.size());
-    }
-    return operation;
 }
 
 NYdb::NTopic::TCreateTopicSettings topic_settings(
@@ -76,9 +40,9 @@ NYdb::NTopic::TCreateTopicSettings topic_settings(
 
 TopicFixture::TopicFixture(const Execution& execution,
                            const TopicWorkload& workload)
-    : driver_(driver_config_from_environment(execution))
-    , topic_client_(driver_)
-    , topic_path_(build_topic_path(driver_, workload)) {
+    : driver_(execution)
+    , topic_client_(driver_.driver())
+    , topic_path_(build_topic_path(driver_.driver(), workload)) {
     const auto status =
         topic_client_.CreateTopic(topic_path_, topic_settings(workload))
             .GetValueSync();
@@ -104,13 +68,6 @@ TopicFixture::~TopicFixture() {
             std::cerr << "warning: failed to drop benchmark topic "
                       << topic_path_ << ": " << error.what() << '\n';
         }
-    }
-
-    try {
-        driver_.Stop(true);
-    } catch (const std::exception& error) {
-        std::cerr << "warning: failed to stop YDB driver: " << error.what()
-                  << '\n';
     }
 }
 

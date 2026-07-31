@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 #include <string>
+#include <variant>
 
 #include "metrics.h"
 #include "scenario.h"
@@ -27,10 +28,23 @@ struct TopicMetrics {
 
 void to_json(nlohmann::json& value, const TopicMetrics& metrics);
 
+struct QueryMetrics {
+    LatencyMetric execute;
+    double queries_per_second;
+    double rows_per_second;
+    double payload_bytes_per_second;
+};
+
+void to_json(nlohmann::json& value, const QueryMetrics& metrics);
+
+using BenchmarkMetrics = std::variant<TopicMetrics, QueryMetrics>;
+
+void to_json(nlohmann::json& value, const BenchmarkMetrics& metrics);
+
 struct BenchmarkResult {
     Scenario scenario;
     Implementation implementation;
-    TopicMetrics metrics;
+    BenchmarkMetrics metrics;
 };
 
 void to_json(nlohmann::json& value, const BenchmarkResult& result);

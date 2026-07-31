@@ -29,12 +29,12 @@ results/
 │   ├── rust.json
 │   └── cpp.json
 ├── query-baseline-20260731T143012Z/
-│   └── rust.json
+│   ├── rust.json
+│   └── cpp.json
 └── latest -> query-baseline-20260731T143012Z
 ```
 
-Each recorded run contains results from every implementation that supports its
-workload. Rust supports Topic and Query; C++ currently supports Topic.
+Each recorded run contains Rust and C++ results for the selected workload.
 
 Run only the Rust implementation and emit its result JSON on stdout:
 

@@ -1,10 +1,10 @@
 #pragma once
 
-#include <ydb-cpp-sdk/client/driver/driver.h>
 #include <ydb-cpp-sdk/client/topic/client.h>
 
 #include <string>
 
+#include "core/driver.h"
 #include "core/scenario.h"
 
 namespace sdk_compare {
@@ -23,7 +23,7 @@ public:
     const std::string& topic_path() const;
 
 private:
-    NYdb::TDriver driver_;
+    BenchmarkDriver driver_;
     NYdb::NTopic::TTopicClient topic_client_;
     std::string topic_path_;
     bool topic_created_ = false;
