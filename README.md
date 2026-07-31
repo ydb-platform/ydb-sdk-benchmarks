@@ -1,3 +1,133 @@
-# YDB SDK Benchmarks
+# YDB SDK benchmarks
 
-Comparable workloads for measuring YDB SDK behavior and performance.
+Run the same workload against the same YDB through different SDKs. A benchmark
+reads one scenario JSON and prints one result JSON.
+
+## Run
+
+From the repository root:
+
+Record a named run using the smoke scenario:
+
+```bash
+just run baseline
+```
+
+Pass another scenario when needed:
+
+```bash
+just run baseline scenarios/topic-multi-thread.json
+```
+
+Each run is stored under `results/<name>-<UTC timestamp>/`. The
+`results/latest` symlink points to the most recently completed run:
+
+```text
+results/
+├── baseline-20260731T142530Z/
+│   └── rust.json
+└── latest -> baseline-20260731T142530Z
+```
+
+Run only the Rust implementation and emit its result JSON on stdout:
+
+```bash
+just rust-run scenarios/topic-smoke.json
+```
+
+Use `topic-smoke.json` to verify the setup. Use `topic-single-thread.json` or
+`topic-multi-thread.json` for measurements.
+
+View the latest metrics with `jq .metrics results/latest/rust.json`.
+
+## YDB connection
+
+The default is the anonymous local database at
+`grpc://localhost:2136/local`. To use another YDB installation, put its
+connection string and credentials in the ignored `.envrc.local`, for example:
+
+```bash
+export YDB_CONNECTION_STRING='grpcs://example.ydb.cloud:2135/my/database'
+export YDB_ACCESS_TOKEN_CREDENTIALS='...'
+```
+
+Both SDKs also accept `YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS` and
+`YDB_METADATA_CREDENTIALS`. Explicit environment values are passed through
+unchanged; anonymous credentials are added automatically only for the default
+local connection.
+
+## Scenario schema
+
+Every field is required. Unknown fields are rejected.
+
+```text
+Scenario {
+  name: string
+
+  execution {
+    worker_threads: integer
+    warmup_seconds: integer
+    measurement_seconds: integer
+    drain_timeout_seconds: integer
+  }
+
+  workload {
+    kind: "topic"
+    topic_name: string
+    consumer_name: string
+    partition_count: integer
+    writers_per_partition: integer
+    reader_count: integer
+    message_size_bytes: integer
+    max_in_flight_per_writer: integer
+    write_batch_max_messages: integer
+    write_batch_max_delay_ms: integer
+    partition_write_speed_bytes_per_second: integer
+  }
+}
+```
+
+Ready-to-run scenarios are in [`scenarios/`](scenarios/).
+
+## Result schema
+
+```text
+Result {
+  scenario: Scenario
+
+  implementation {
+    language: string
+    build_profile: string
+  }
+
+  metrics {
+    "topic.write_ack": Latency
+    "topic.end_to_end": Latency
+    "topic.commit_ack": Latency
+    write_messages_per_second: number
+    write_bytes_per_second: number
+    read_messages_per_second: number
+    read_bytes_per_second: number
+  }
+}
+
+Latency {
+  count: integer
+  latency_us: null | {
+    min: integer
+    max: integer
+    mean: number
+    p50: integer
+    p95: integer
+    p99: integer
+    p99_9: integer
+  }
+}
+```
+
+- `topic.write_ack`: write submission to server acknowledgement.
+- `topic.end_to_end`: write submission to reader delivery.
+- `topic.commit_ack`: commit submission to server acknowledgement.
+
+Lower latency and higher throughput are better. Compare only results produced
+from the same scenario and equivalent environments.
