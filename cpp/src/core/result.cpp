@@ -23,6 +23,14 @@ void to_json(nlohmann::json& value, const QueryMetrics& metrics) {
     };
 }
 
+void to_json(nlohmann::json& value, const QueryTxMetrics& metrics) {
+    value = nlohmann::json{
+        {"query_tx.transaction", metrics.transaction},
+        {"query_tx.end_to_end", metrics.end_to_end},
+        {"transactions_per_second", metrics.transactions_per_second},
+    };
+}
+
 void to_json(nlohmann::json& value, const BenchmarkMetrics& metrics) {
     std::visit([&value](const auto& selected) { value = selected; }, metrics);
 }

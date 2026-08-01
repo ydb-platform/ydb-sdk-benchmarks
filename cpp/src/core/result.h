@@ -37,7 +37,16 @@ struct QueryMetrics {
 
 void to_json(nlohmann::json& value, const QueryMetrics& metrics);
 
-using BenchmarkMetrics = std::variant<TopicMetrics, QueryMetrics>;
+struct QueryTxMetrics {
+    LatencyMetric transaction;
+    LatencyMetric end_to_end;
+    double transactions_per_second;
+};
+
+void to_json(nlohmann::json& value, const QueryTxMetrics& metrics);
+
+using BenchmarkMetrics =
+    std::variant<TopicMetrics, QueryMetrics, QueryTxMetrics>;
 
 void to_json(nlohmann::json& value, const BenchmarkMetrics& metrics);
 

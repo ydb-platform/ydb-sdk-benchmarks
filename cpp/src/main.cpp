@@ -9,6 +9,7 @@
 
 #include "core/scenario.h"
 #include "query/benchmark.h"
+#include "query_tx/benchmark.h"
 #include "topic/benchmark.h"
 
 namespace {
@@ -32,8 +33,11 @@ sdk_compare::BenchmarkResult run_benchmark(
             if constexpr (std::is_same_v<Workload,
                                          sdk_compare::TopicWorkload>) {
                 return sdk_compare::run_topic_benchmark(scenario, workload);
-            } else {
+            } else if constexpr (std::is_same_v<Workload,
+                                                sdk_compare::QueryWorkload>) {
                 return sdk_compare::run_query_benchmark(scenario, workload);
+            } else {
+                return sdk_compare::run_query_tx_benchmark(scenario, workload);
             }
         },
         scenario.workload);

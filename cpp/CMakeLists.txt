@@ -54,6 +54,9 @@ add_executable(ydb-sdk-compare
     src/core/status.cpp
     src/query/benchmark.cpp
     src/query/worker.cpp
+    src/query_tx/benchmark.cpp
+    src/query_tx/payload.cpp
+    src/query_tx/worker.cpp
     src/topic/benchmark.cpp
     src/topic/fixture.cpp
     src/topic/reader.cpp

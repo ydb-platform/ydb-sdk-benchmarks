@@ -52,8 +52,6 @@ just cpp-run scenarios/topic-smoke.json
 
 Use a `*-smoke.json` scenario to verify the setup. Use the corresponding
 `*-single-thread.json` or `*-multi-thread.json` scenario for measurements.
-QueryTx currently has only a Rust implementation, so run its scenarios with
-`just rust-run` rather than the cross-SDK `just run` recipe.
 
 View the latest metrics with `jq .metrics results/latest/*.json`.
 

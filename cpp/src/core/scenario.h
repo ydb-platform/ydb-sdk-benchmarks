@@ -13,6 +13,8 @@ namespace sdk_compare {
 
 inline constexpr std::size_t topic_payload_header_size_bytes =
     sizeof(std::uint64_t);
+inline constexpr std::size_t query_tx_payload_header_size_bytes =
+    topic_payload_header_size_bytes + sizeof(std::uint64_t);
 
 struct Execution {
     std::size_t worker_threads;
@@ -63,7 +65,22 @@ struct QueryWorkload {
                                    payload_size_bytes)
 };
 
-using Workload = std::variant<TopicWorkload, QueryWorkload>;
+struct QueryTxWorkload {
+    std::string topic_name;
+    std::string consumer_name;
+    std::string table_name;
+    std::size_t concurrent_transactions;
+    std::size_t payload_size_bytes;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE(QueryTxWorkload,
+                                   topic_name,
+                                   consumer_name,
+                                   table_name,
+                                   concurrent_transactions,
+                                   payload_size_bytes)
+};
+
+using Workload = std::variant<TopicWorkload, QueryWorkload, QueryTxWorkload>;
 
 void to_json(nlohmann::json& value, const Workload& workload);
 void from_json(const nlohmann::json& value, Workload& workload);

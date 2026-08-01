@@ -32,6 +32,10 @@ std::string_view serialized_workload_kind(const QueryWorkload&) {
     return "query";
 }
 
+std::string_view serialized_workload_kind(const QueryTxWorkload&) {
+    return "query_tx";
+}
+
 bool is_blank(std::string_view value) {
     return std::all_of(value.begin(), value.end(), [](unsigned char character) {
         return std::isspace(character) != 0;
@@ -94,6 +98,33 @@ void validate(const QueryWorkload& workload) {
     }
 }
 
+void validate(const QueryTxWorkload& workload) {
+    if (is_blank(workload.topic_name)) {
+        throw ScenarioError("workload.topic_name must not be empty");
+    }
+    if (is_blank(workload.consumer_name)) {
+        throw ScenarioError("workload.consumer_name must not be empty");
+    }
+    if (is_blank(workload.table_name)) {
+        throw ScenarioError("workload.table_name must not be empty");
+    }
+    if (workload.table_name.find('`') != std::string::npos) {
+        throw ScenarioError("workload.table_name must not contain a backtick");
+    }
+    require_positive(workload.concurrent_transactions,
+                     "workload.concurrent_transactions");
+    if (workload.concurrent_transactions >
+        std::numeric_limits<std::uint32_t>::max()) {
+        throw ScenarioError(
+            "workload.concurrent_transactions exceeds the C++ Query session "
+            "pool limit");
+    }
+    if (workload.payload_size_bytes < query_tx_payload_header_size_bytes) {
+        throw ScenarioError("workload.payload_size_bytes must be at least " +
+                            std::to_string(query_tx_payload_header_size_bytes));
+    }
+}
+
 void validate(const Workload& workload) {
     std::visit([](const auto& value) { validate(value); }, workload);
 }
@@ -125,6 +156,10 @@ void from_json(const Json& value, Workload& workload) {
     }
     if (kind == "query") {
         workload = value.get<QueryWorkload>();
+        return;
+    }
+    if (kind == "query_tx") {
+        workload = value.get<QueryTxWorkload>();
         return;
     }
     throw ScenarioError("unsupported workload.kind '" + kind + "'");
