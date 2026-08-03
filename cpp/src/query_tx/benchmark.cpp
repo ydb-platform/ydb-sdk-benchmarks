@@ -8,9 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -20,22 +18,18 @@
 #include "core/query_client.h"
 #include "core/schedule.h"
 #include "core/status.h"
+#include "core/table_fixture.h"
+#include "core/topic_fixture.h"
 #include "payload.h"
 #include "worker.h"
 
 namespace sdk_compare {
 namespace {
 
-void execute_query(NYdb::NQuery::TQueryClient& client,
-                   const std::string& operation,
-                   const std::string& query) {
-    const auto result =
-        client.ExecuteQuery(query, NYdb::NQuery::TTxControl::NoTx())
-            .GetValueSync();
-    if (!result.IsSuccess()) {
-        throw std::runtime_error(status_error(operation, result));
-    }
-}
+constexpr std::string_view table_schema =
+    "id Uint64 NOT NULL, "
+    "payload String NOT NULL, "
+    "PRIMARY KEY (id)";
 
 void execute_query(NYdb::NQuery::TQueryClient& client,
                    const std::string& operation,
@@ -51,20 +45,8 @@ void execute_query(NYdb::NQuery::TQueryClient& client,
     }
 }
 
-void create_table(NYdb::NQuery::TQueryClient& client,
-                  const std::string& table_path) {
-    execute_query(client,
-                  "create QueryTx table " + table_path,
-                  "CREATE TABLE `" + table_path +
-                      "` ("
-                      "id Uint64 NOT NULL, "
-                      "payload String NOT NULL, "
-                      "PRIMARY KEY (id))");
-}
-
-void create_topic(NYdb::NTopic::TTopicClient& client,
-                  const std::string& topic_path,
-                  const QueryTxWorkload& workload) {
+NYdb::NTopic::TCreateTopicSettings topic_settings(
+    const QueryTxWorkload& workload) {
     const auto partition_count =
         static_cast<std::uint64_t>(workload.concurrent_transactions);
     auto settings = NYdb::NTopic::TCreateTopicSettings();
@@ -74,11 +56,7 @@ void create_topic(NYdb::NTopic::TTopicClient& client,
         .ConsumerName(workload.consumer_name)
         .Important(true)
         .EndAddConsumer();
-    const auto status = client.CreateTopic(topic_path, settings).GetValueSync();
-    if (!status.IsSuccess()) {
-        throw std::runtime_error(
-            status_error("create QueryTx topic " + topic_path, status));
-    }
+    return settings;
 }
 
 NYdb::NTopic::TWriteSessionSettings initial_writer_settings(
@@ -190,33 +168,6 @@ BenchmarkResult run_workload(NYdb::NQuery::TQueryClient& query_client,
     };
 }
 
-void drop_topic(NYdb::NTopic::TTopicClient& client,
-                const std::string& topic_path) {
-    const auto status = client.DropTopic(topic_path).GetValueSync();
-    if (!status.IsSuccess()) {
-        throw std::runtime_error(
-            status_error("drop QueryTx topic " + topic_path, status));
-    }
-}
-
-void drop_table(NYdb::NQuery::TQueryClient& client,
-                const std::string& table_path) {
-    execute_query(client,
-                  "drop QueryTx table " + table_path,
-                  "DROP TABLE `" + table_path + "`");
-}
-
-template <typename Operation>
-void preserve_error(std::exception_ptr& primary_error, Operation operation) {
-    try {
-        operation();
-    } catch (...) {
-        if (!primary_error) {
-            primary_error = std::current_exception();
-        }
-    }
-}
-
 }  // namespace
 
 BenchmarkResult run_query_tx_benchmark(const Scenario& scenario,
@@ -224,7 +175,6 @@ BenchmarkResult run_query_tx_benchmark(const Scenario& scenario,
     BenchmarkDriver driver(scenario.execution);
     auto query_client = make_warmed_query_client(
         driver.driver(), workload.concurrent_transactions);
-    auto topic_client = NYdb::NTopic::TTopicClient(driver.driver());
     std::vector<std::string> table_paths;
     table_paths.reserve(workload.concurrent_transactions);
     for (std::size_t worker_id = 0;
@@ -236,35 +186,29 @@ BenchmarkResult run_query_tx_benchmark(const Scenario& scenario,
     }
     const auto topic_path = resource_path(driver.driver(), workload.topic_name);
 
-    std::optional<BenchmarkResult> result;
-    std::exception_ptr primary_error;
-    try {
-        for (const auto& table_path : table_paths) {
-            create_table(query_client, table_path);
-        }
-        create_topic(topic_client, topic_path, workload);
-        initialize_chains(
-            query_client, topic_client, table_paths, topic_path, workload);
-        result = run_workload(query_client,
-                              topic_client,
-                              table_paths,
-                              topic_path,
-                              scenario,
-                              workload);
-    } catch (...) {
-        primary_error = std::current_exception();
-    }
-
-    preserve_error(primary_error,
-                   [&] { drop_topic(topic_client, topic_path); });
+    std::vector<TableFixture> tables;
+    tables.reserve(table_paths.size());
     for (const auto& table_path : table_paths) {
-        preserve_error(primary_error,
-                       [&] { drop_table(query_client, table_path); });
+        tables.push_back(
+            TableFixture::recreate(query_client, table_path, table_schema));
     }
-    if (primary_error) {
-        std::rethrow_exception(primary_error);
+    auto topic = TopicFixture::recreate(
+        driver.driver(), topic_path, topic_settings(workload));
+
+    initialize_chains(
+        query_client, topic.client(), table_paths, topic.path(), workload);
+    auto result = run_workload(query_client,
+                               topic.client(),
+                               table_paths,
+                               topic.path(),
+                               scenario,
+                               workload);
+
+    topic.cleanup();
+    for (auto& table : tables) {
+        table.cleanup();
     }
-    return std::move(result).value();
+    return result;
 }
 
 }  // namespace sdk_compare

@@ -2,18 +2,36 @@
 
 #include <library/cpp/threading/future/future.h>
 
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 
+#include "core/driver.h"
 #include "core/schedule.h"
-#include "fixture.h"
+#include "core/topic_fixture.h"
 #include "reader.h"
 #include "writer.h"
 
 namespace sdk_compare {
 namespace {
+
+NYdb::NTopic::TCreateTopicSettings topic_settings(
+    const TopicWorkload& workload) {
+    const auto partition_count =
+        static_cast<std::uint64_t>(workload.partition_count);
+    auto settings = NYdb::NTopic::TCreateTopicSettings();
+    settings.PartitioningSettings(partition_count, partition_count)
+        .SetSupportedCodecs({NYdb::NTopic::ECodec::RAW})
+        .PartitionWriteSpeedBytesPerSecond(static_cast<std::uint64_t>(
+            workload.partition_write_speed_bytes_per_second));
+    settings.BeginAddConsumer()
+        .ConsumerName(workload.consumer_name)
+        .Important(true)
+        .EndAddConsumer();
+    return settings;
+}
 
 template <typename Metrics>
 Metrics wait_for_metrics(const NThreading::TFuture<Metrics>& result,
@@ -54,11 +72,13 @@ TopicMetrics topic_metrics(const WriterMetrics& writers,
 
 BenchmarkResult run_topic_benchmark(const Scenario& scenario,
                                     const TopicWorkload& workload) {
-    TopicFixture fixture(scenario.execution, workload);
-    TopicWriters writers(
-        fixture.topic_client(), fixture.topic_path(), workload);
-    TopicReaders readers(
-        fixture.topic_client(), fixture.topic_path(), workload);
+    BenchmarkDriver driver(scenario.execution);
+    auto fixture = TopicFixture::recreate(
+        driver.driver(),
+        resource_path(driver.driver(), workload.topic_name),
+        topic_settings(workload));
+    TopicWriters writers(fixture.client(), fixture.path(), workload);
+    TopicReaders readers(fixture.client(), fixture.path(), workload);
 
     const auto schedule = BenchmarkSchedule::start(scenario.execution);
     auto measurement_ended = NThreading::NewPromise();
@@ -75,12 +95,14 @@ BenchmarkResult run_topic_benchmark(const Scenario& scenario,
     const auto writer_metrics = wait_for_metrics(
         writer_result, schedule.completion_deadline(), "writers");
 
-    return BenchmarkResult{
+    auto result = BenchmarkResult{
         .scenario = scenario,
         .implementation = cpp_implementation(),
         .metrics =
             topic_metrics(writer_metrics, reader_metrics, scenario, workload),
     };
+    fixture.cleanup();
+    return result;
 }
 
 }  // namespace sdk_compare

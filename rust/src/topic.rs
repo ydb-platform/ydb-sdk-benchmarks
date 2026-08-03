@@ -5,31 +5,26 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tokio::time::timeout_at;
-use ydb::{Codec, ConsumerBuilder, CreateTopicOptionsBuilder, TopicClient};
+use ydb::{Codec, ConsumerBuilder, CreateTopicOptions, CreateTopicOptionsBuilder, TopicClient};
 
 use crate::config::{Scenario, TopicWorkload};
 use crate::connection;
+use crate::fixture::TopicFixture;
 use crate::result::{BenchmarkResult, TopicMetrics};
 use crate::schedule::BenchmarkSchedule;
 
 pub(crate) async fn run(scenario: &Scenario, workload: &TopicWorkload) -> Result<BenchmarkResult> {
     let client = connection::connect().call().await?;
-    let topic_path = connection::resource_path(&client.database(), &workload.topic_name);
-    let mut topic_client = client.topic_client();
-    create_topic(&mut topic_client, &topic_path, workload).await?;
+    let mut topic =
+        TopicFixture::recreate(&client, &workload.topic_name, topic_options(workload)?).await?;
+    let topic_path = topic.path().to_owned();
 
-    let result = run_workload(&mut topic_client, &topic_path, scenario, workload).await;
-    if let Err(error) = topic_client.drop_topic(topic_path.clone()).await {
-        eprintln!("warning: failed to drop benchmark topic {topic_path}: {error}");
-    }
+    let result = run_workload(topic.client(), &topic_path, scenario, workload).await;
+    topic.cleanup().await;
     result
 }
 
-async fn create_topic(
-    topic_client: &mut TopicClient,
-    topic_path: &str,
-    workload: &TopicWorkload,
-) -> Result<()> {
+fn topic_options(workload: &TopicWorkload) -> Result<CreateTopicOptions> {
     let partition_count = i64::from(workload.partition_count);
     let consumer = ConsumerBuilder::default()
         .name(workload.consumer_name.clone())
@@ -37,19 +32,14 @@ async fn create_topic(
         .build()
         .context("failed to build benchmark consumer")?;
 
-    let options = CreateTopicOptionsBuilder::default()
+    CreateTopicOptionsBuilder::default()
         .min_active_partitions(partition_count)
         .partition_count_limit(partition_count)
         .supported_codecs(vec![Codec::RAW])
         .partition_write_speed_bytes_per_second(workload.partition_write_speed_bytes_per_second)
         .consumers(vec![consumer])
         .build()
-        .context("failed to build topic options")?;
-
-    topic_client
-        .create_topic(topic_path.to_owned(), options)
-        .await
-        .with_context(|| format!("failed to create topic {topic_path}"))
+        .context("failed to build topic options")
 }
 
 async fn run_workload(

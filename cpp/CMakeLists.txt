@@ -53,13 +53,14 @@ add_executable(ydb-sdk-compare
     src/core/scenario.cpp
     src/core/schedule.cpp
     src/core/status.cpp
+    src/core/table_fixture.cpp
+    src/core/topic_fixture.cpp
     src/query/benchmark.cpp
     src/query/worker.cpp
     src/query_tx/benchmark.cpp
     src/query_tx/payload.cpp
     src/query_tx/worker.cpp
     src/topic/benchmark.cpp
-    src/topic/fixture.cpp
     src/topic/reader.cpp
     src/topic/reader_worker.cpp
     src/topic/writer.cpp

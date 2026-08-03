@@ -10,11 +10,14 @@ use ydb::{
 
 use crate::config::{QueryTxWorkload, Scenario};
 use crate::connection;
+use crate::fixture::{TableFixture, TopicFixture};
 use crate::payload;
 use crate::result::{BenchmarkResult, QueryTxMetrics};
 use crate::schedule::BenchmarkSchedule;
 
 pub(crate) const HEADER_SIZE_BYTES: usize = payload::HEADER_SIZE_BYTES + size_of::<u64>();
+
+const TABLE_SCHEMA: &str = "id Uint64 NOT NULL, payload String NOT NULL, PRIMARY KEY (id)";
 
 pub(crate) async fn run(
     scenario: &Scenario,
@@ -32,16 +35,19 @@ pub(crate) async fn run(
         .collect::<Vec<_>>();
     let topic_path = connection::resource_path(&database, &workload.topic_name);
     let query_client = client.query_client();
-    let mut topic_client = client.topic_client();
+    let mut tables = Vec::with_capacity(table_paths.len());
+    for table_path in &table_paths {
+        tables.push(
+            TableFixture::recreate(query_client.clone(), table_path.clone(), TABLE_SCHEMA).await?,
+        );
+    }
+    let mut topic =
+        TopicFixture::recreate(&client, &workload.topic_name, topic_options(workload)?).await?;
 
-    let workload_result = async {
-        for table_path in &table_paths {
-            create_table(&query_client, table_path).await?;
-        }
-        create_topic(&mut topic_client, &topic_path, workload).await?;
+    let result = async {
         initialize_chains(
             &query_client,
-            &mut topic_client,
+            topic.client(),
             &table_paths,
             &topic_path,
             workload,
@@ -49,7 +55,7 @@ pub(crate) async fn run(
         .await?;
         run_workload(
             query_client.clone(),
-            topic_client.clone(),
+            topic.client().clone(),
             &table_paths,
             topic_path.clone(),
             scenario,
@@ -59,56 +65,27 @@ pub(crate) async fn run(
     }
     .await;
 
-    let drop_topic_result = drop_topic(&mut topic_client, &topic_path).await;
-    let mut drop_tables_result = Ok(());
-    for table_path in &table_paths {
-        let drop_table_result = drop_table(&query_client, table_path).await;
-        if drop_tables_result.is_ok() {
-            drop_tables_result = drop_table_result;
-        }
+    topic.cleanup().await;
+    for table in tables {
+        table.cleanup().await;
     }
-    let result = workload_result?;
-    drop_topic_result?;
-    drop_tables_result?;
-    Ok(result)
+    result
 }
 
-async fn create_table(query_client: &QueryClient, table_path: &str) -> Result<()> {
-    query_client
-        .clone()
-        .exec(format!(
-            "CREATE TABLE `{table_path}` (
-                id Uint64 NOT NULL,
-                payload String NOT NULL,
-                PRIMARY KEY (id)
-            )"
-        ))
-        .await
-        .with_context(|| format!("failed to create QueryTx table {table_path}"))
-}
-
-async fn create_topic(
-    topic_client: &mut TopicClient,
-    topic_path: &str,
-    workload: &QueryTxWorkload,
-) -> Result<()> {
+fn topic_options(workload: &QueryTxWorkload) -> Result<ydb::CreateTopicOptions> {
     let consumer = ConsumerBuilder::default()
         .name(workload.consumer_name.clone())
         .important(true)
         .build()
         .context("failed to build QueryTx consumer")?;
     let partition_count = workload.concurrent_transactions as i64;
-    let options = CreateTopicOptionsBuilder::default()
+    CreateTopicOptionsBuilder::default()
         .min_active_partitions(partition_count)
         .partition_count_limit(partition_count)
         .supported_codecs(vec![Codec::RAW])
         .consumers(vec![consumer])
         .build()
-        .context("failed to build QueryTx topic options")?;
-    topic_client
-        .create_topic(topic_path.to_owned(), options)
-        .await
-        .with_context(|| format!("failed to create QueryTx topic {topic_path}"))
+        .context("failed to build QueryTx topic options")
 }
 
 async fn initialize_chains(
@@ -219,19 +196,4 @@ fn row_id(data: &[u8]) -> u64 {
     let mut bytes = [0_u8; size_of::<u64>()];
     bytes.copy_from_slice(&data[payload::HEADER_SIZE_BYTES..HEADER_SIZE_BYTES]);
     u64::from_le_bytes(bytes)
-}
-
-async fn drop_topic(topic_client: &mut TopicClient, topic_path: &str) -> Result<()> {
-    topic_client
-        .drop_topic(topic_path.to_owned())
-        .await
-        .with_context(|| format!("failed to drop QueryTx topic {topic_path}"))
-}
-
-async fn drop_table(query_client: &QueryClient, table_path: &str) -> Result<()> {
-    query_client
-        .clone()
-        .exec(format!("DROP TABLE `{table_path}`"))
-        .await
-        .with_context(|| format!("failed to drop QueryTx table {table_path}"))
 }
