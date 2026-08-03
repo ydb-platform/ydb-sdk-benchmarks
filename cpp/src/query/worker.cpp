@@ -50,34 +50,30 @@ void decode_result_set(const NYdb::TResultSet& result_set,
     }
 }
 
-NYdb::TParams query_parameters(std::uint64_t row_count,
-                               const std::string& request_payload) {
-    return NYdb::TParamsBuilder()
-        .AddParam("$row_count")
-        .Uint64(row_count)
-        .Build()
-        .AddParam("$payload")
-        .String(request_payload)
-        .Build()
-        .Build();
-}
+NThreading::TFuture<QueryExecution> execute_query(
+    NYdb::NQuery::TQueryClient& query_client,
+    const std::string& request_payload,
+    std::uint64_t row_count) {
+    const auto parameters = NYdb::TParamsBuilder()
+                                .AddParam("$row_count")
+                                .Uint64(row_count)
+                                .Build()
+                                .AddParam("$payload")
+                                .String(request_payload)
+                                .Build()
+                                .Build();
+    const auto session_result = co_await query_client.GetSession();
+    if (!session_result.IsSuccess()) {
+        throw std::runtime_error(
+            status_error("acquire Query session", session_result));
+    }
 
-struct QueryAttemptState {
-    const std::string& request_payload;
-    std::uint64_t row_count;
-    QueryExecution execution;
-    const char* failed_operation = "execute generated-row Query";
-};
-
-NYdb::TAsyncStatus execute_query_attempt(NYdb::NQuery::TSession session,
-                                         QueryAttemptState* state) {
-    const auto parameters =
-        query_parameters(state->row_count, state->request_payload);
+    auto session = session_result.GetSession();
     auto iterator = co_await session.StreamExecuteQuery(
         generated_row_query, NYdb::NQuery::TTxControl::NoTx(), parameters);
     if (!iterator.IsSuccess()) {
-        state->failed_operation = "execute generated-row Query";
-        co_return static_cast<const NYdb::TStatus&>(iterator);
+        throw std::runtime_error(
+            status_error("execute generated-row Query", iterator));
     }
 
     QueryExecution execution;
@@ -87,37 +83,14 @@ NYdb::TAsyncStatus execute_query_attempt(NYdb::NQuery::TSession session,
             if (part.EOS()) {
                 break;
             }
-            state->failed_operation = "consume Query result stream";
-            co_return static_cast<const NYdb::TStatus&>(part);
+            throw std::runtime_error(
+                status_error("consume Query result stream", part));
         }
         if (part.HasResultSet()) {
             decode_result_set(part.GetResultSet(), execution);
         }
     }
-    state->execution = execution;
-    co_return static_cast<const NYdb::TStatus&>(iterator);
-}
-
-NThreading::TFuture<QueryExecution> execute_query(
-    NYdb::NQuery::TQueryClient& query_client,
-    const std::string& request_payload,
-    std::uint64_t row_count) {
-    QueryAttemptState state{
-        .request_payload = request_payload,
-        .row_count = row_count,
-        .execution = {},
-    };
-    const auto session_result = co_await query_client.GetSession();
-    if (!session_result.IsSuccess()) {
-        throw std::runtime_error(
-            status_error("acquire Query session", session_result));
-    }
-    const auto status =
-        co_await execute_query_attempt(session_result.GetSession(), &state);
-    if (!status.IsSuccess()) {
-        throw std::runtime_error(status_error(state.failed_operation, status));
-    }
-    co_return state.execution;
+    co_return execution;
 }
 
 }  // namespace

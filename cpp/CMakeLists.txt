@@ -48,6 +48,7 @@ add_executable(ydb-sdk-compare
     src/core/driver.cpp
     src/core/metrics.cpp
     src/core/payload.cpp
+    src/core/query_client.cpp
     src/core/result.cpp
     src/core/scenario.cpp
     src/core/schedule.cpp

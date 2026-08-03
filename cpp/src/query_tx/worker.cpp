@@ -36,8 +36,7 @@ NYdb::NTopic::TReadSessionSettings reader_settings(
     auto settings = NYdb::NTopic::TReadSessionSettings();
     settings.ConsumerName(consumer_name)
         .AppendTopics(std::move(topic))
-        .Decompress(true)
-        .RetryPolicy(NYdb::NTopic::IRetryPolicy::GetNoRetryPolicy());
+        .Decompress(true);
     return settings;
 }
 
@@ -49,8 +48,7 @@ NYdb::NTopic::TWriteSessionSettings writer_settings(
                     std::to_string(worker_id))
         .PartitionId(static_cast<std::uint32_t>(worker_id))
         .DirectWriteToPartition(false)
-        .Codec(NYdb::NTopic::ECodec::RAW)
-        .RetryPolicy(NYdb::NTopic::IRetryPolicy::GetNoRetryPolicy());
+        .Codec(NYdb::NTopic::ECodec::RAW);
     return settings;
 }
 
@@ -106,11 +104,17 @@ NThreading::TFuture<TransactionInput> read_transaction_input(
                 end->Confirm();
                 continue;
             }
-            if (auto* closed =
-                    std::get_if<NYdb::NTopic::TSessionClosedEvent>(&event)) {
-                throw std::runtime_error("QueryTx reader closed: " +
-                                         closed->DebugString());
+            if (std::holds_alternative<ReadEvent::TPartitionSessionStatusEvent>(
+                    event) ||
+                std::holds_alternative<ReadEvent::TPartitionSessionClosedEvent>(
+                    event)) {
+                continue;
             }
+
+            const auto& closed =
+                std::get<NYdb::NTopic::TSessionClosedEvent>(event);
+            throw std::runtime_error("QueryTx reader closed: " +
+                                     closed.DebugString());
         }
     }
 }
@@ -182,15 +186,14 @@ QueryTxWorker::QueryTxWorker(NYdb::NQuery::TQueryClient& query_client,
                              std::string topic_path,
                              const std::string& consumer_name,
                              std::size_t worker_id,
-                             std::size_t worker_count,
                              std::size_t payload_size_bytes)
     : query_client_(query_client)
-    , reader_(topic_client.CreateReadSession(
-          reader_settings(topic_path, consumer_name, worker_id)))
+    , topic_client_(topic_client)
+    , reader_settings_(reader_settings(topic_path, consumer_name, worker_id))
+    , reader_(topic_client_.CreateReadSession(reader_settings_))
     , writer_(topic_client.CreateWriteSession(
           writer_settings(topic_path, worker_id)))
     , table_path_(std::move(table_path))
-    , worker_count_(worker_count)
     , payload_size_bytes_(payload_size_bytes) {
     if (!reader_) {
         throw std::runtime_error("failed to create QueryTx reader " +
@@ -204,6 +207,14 @@ QueryTxWorker::QueryTxWorker(NYdb::NQuery::TQueryClient& query_client,
 }
 
 QueryTxWorker::~QueryTxWorker() { shutdown(); }
+
+void QueryTxWorker::reset_reader() {
+    static_cast<void>(reader_->Close(TDuration::Zero()));
+    reader_ = topic_client_.CreateReadSession(reader_settings_);
+    if (!reader_) {
+        throw std::runtime_error("failed to recreate QueryTx reader");
+    }
+}
 
 NThreading::TFuture<QueryTxWorkerMeasurements> QueryTxWorker::start(
     BenchmarkSchedule schedule) {
@@ -245,15 +256,16 @@ NThreading::TFuture<QueryTxWorkerMeasurements> QueryTxWorker::run(
                 auto attempt_input = co_await read_transaction_input(
                     *reader_, transaction, schedule, payload_size_bytes_);
                 const auto previous_id = query_tx_row_id(attempt_input.payload);
-                const auto next_id = previous_id + worker_count_;
-                auto successor = allocate_payload(payload_size_bytes_);
-                write_query_tx_header(successor, next_id, schedule.now_ns());
+                const auto next_id = previous_id + 1;
+                const auto successor = make_query_tx_payload(
+                    payload_size_bytes_, next_id, schedule.now_ns());
 
                 const auto query_result = co_await session.ExecuteQuery(
                     replace,
                     NYdb::NQuery::TTxControl::Tx(transaction),
                     replace_parameters(previous_id, next_id, successor));
                 if (!query_result.IsSuccess()) {
+                    reset_reader();
                     co_return query_result;
                 }
 
@@ -262,6 +274,8 @@ NThreading::TFuture<QueryTxWorkerMeasurements> QueryTxWorker::run(
                 const auto commit_result = co_await transaction.Commit();
                 if (commit_result.IsSuccess()) {
                     input = std::move(attempt_input);
+                } else {
+                    reset_reader();
                 }
                 co_return commit_result;
             });

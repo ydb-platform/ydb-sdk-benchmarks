@@ -47,31 +47,8 @@ run name scenario="scenarios/topic-smoke.json":
 
 # Run the release Rust benchmark and emit result JSON on stdout.
 rust-run scenario="scenarios/topic-smoke.json":
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    repo_root="$(git rev-parse --show-toplevel)"
-    cd "$repo_root"
-
-    scenario={{ quote(scenario) }}
-    if [[ ! -f "$scenario" ]]; then
-        echo "scenario does not exist: $scenario" >&2
-        exit 2
-    fi
-
-    if [[ -z "${YDB_CONNECTION_STRING:-}" ]]; then
-        export YDB_CONNECTION_STRING=grpc://localhost:2136/local
-        export YDB_ANONYMOUS_CREDENTIALS=1
-    fi
-    if [[ "$YDB_CONNECTION_STRING" == "grpc://localhost:2136/local" ]]; then
-        if ! nc -z localhost 2136 >/dev/null 2>&1; then
-            docker compose --project-directory "$repo_root" \
-                up -d --wait ydb >&2
-        fi
-    fi
-
-    cargo run --quiet --release --manifest-path rust/Cargo.toml -- \
-        "$scenario"
+    @bash scripts/run-benchmark {{ quote(scenario) }} \
+        cargo run --quiet --release --manifest-path rust/Cargo.toml --
 
 # Build the release benchmark and its local YDB C++ SDK.
 cpp-build:
@@ -111,27 +88,8 @@ _cpp-native-build preset:
     fi
 
 _cpp-native-run preset scenario:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    repo_root="$(git rev-parse --show-toplevel)"
-    scenario={{ quote(scenario) }}
-    if [[ ! -f "$scenario" ]]; then
-        echo "scenario does not exist: $scenario" >&2
-        exit 2
-    fi
-
-    if [[ -z "${YDB_CONNECTION_STRING:-}" ]]; then
-        export YDB_CONNECTION_STRING=grpc://localhost:2136/local
-        export YDB_ANONYMOUS_CREDENTIALS=1
-    fi
-    if [[ "$YDB_CONNECTION_STRING" == "grpc://localhost:2136/local" ]]; then
-        if ! nc -z localhost 2136 >/dev/null 2>&1; then
-            docker compose --project-directory "$repo_root" \
-                up -d --wait ydb >&2
-        fi
-    fi
-    "$repo_root/cpp/build/{{ preset }}/ydb-sdk-compare" \
-        "$scenario"
+    @bash scripts/run-benchmark {{ quote(scenario) }} \
+        cpp/build/{{ preset }}/ydb-sdk-compare
 
 _record-results scenario output_dir:
     #!/usr/bin/env bash

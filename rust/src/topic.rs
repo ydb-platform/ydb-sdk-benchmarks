@@ -13,12 +13,8 @@ use crate::result::{BenchmarkResult, TopicMetrics};
 use crate::schedule::BenchmarkSchedule;
 
 pub(crate) async fn run(scenario: &Scenario, workload: &TopicWorkload) -> Result<BenchmarkResult> {
-    let client = connection::connect(None).await?;
-    let topic_path = format!(
-        "{}/{}",
-        client.database().trim_end_matches('/'),
-        workload.topic_name
-    );
+    let client = connection::connect().call().await?;
+    let topic_path = connection::resource_path(&client.database(), &workload.topic_name);
     let mut topic_client = client.topic_client();
     create_topic(&mut topic_client, &topic_path, workload).await?;
 

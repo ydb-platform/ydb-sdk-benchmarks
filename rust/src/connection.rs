@@ -5,7 +5,12 @@ use ydb::{Client, ClientBuilder, FromEnvCredentials, SessionPoolSettings};
 
 const CONNECTION_STRING_ENV: &str = "YDB_CONNECTION_STRING";
 
-pub(crate) async fn connect(session_pool_size: Option<usize>) -> Result<Client> {
+pub(crate) fn resource_path(database: &str, name: &str) -> String {
+    format!("{}/{}", database.trim_end_matches('/'), name)
+}
+
+#[bon::builder]
+pub(crate) async fn connect(query_session_pool_size: Option<usize>) -> Result<Client> {
     let connection_string = env::var(CONNECTION_STRING_ENV)
         .with_context(|| format!("{CONNECTION_STRING_ENV} is not set"))?;
     let credentials =
@@ -17,7 +22,7 @@ pub(crate) async fn connect(session_pool_size: Option<usize>) -> Result<Client> 
         .await
         .context("failed to create YDB client")?;
 
-    match session_pool_size {
+    match query_session_pool_size {
         Some(size) => client
             .with_session_pool(
                 SessionPoolSettings::new()

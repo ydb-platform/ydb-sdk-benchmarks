@@ -51,4 +51,15 @@ BenchmarkDriver::~BenchmarkDriver() {
 
 NYdb::TDriver& BenchmarkDriver::driver() { return driver_; }
 
+std::string resource_path(const NYdb::TDriver& driver, std::string_view name) {
+    auto database = driver.GetConfig().GetDatabase();
+    while (database.size() > 1 && database.back() == '/') {
+        database.pop_back();
+    }
+    if (database == "/") {
+        return database + std::string(name);
+    }
+    return database + '/' + std::string(name);
+}
+
 }  // namespace sdk_compare

@@ -28,7 +28,6 @@ public:
                   std::string topic_path,
                   const std::string& consumer_name,
                   std::size_t worker_id,
-                  std::size_t worker_count,
                   std::size_t payload_size_bytes);
     ~QueryTxWorker();
 
@@ -39,13 +38,15 @@ public:
 private:
     NThreading::TFuture<QueryTxWorkerMeasurements> run(
         BenchmarkSchedule schedule);
+    void reset_reader();
 
     NYdb::NQuery::TQueryClient& query_client_;
+    NYdb::NTopic::TTopicClient& topic_client_;
+    NYdb::NTopic::TReadSessionSettings reader_settings_;
     std::shared_ptr<NYdb::NTopic::IReadSession> reader_;
     std::shared_ptr<NYdb::NTopic::IWriteSession> writer_;
     std::optional<NYdb::NTopic::TContinuationToken> writer_token_;
     std::string table_path_;
-    std::size_t worker_count_;
     std::size_t payload_size_bytes_;
     NThreading::TFuture<QueryTxWorkerMeasurements> result_;
     bool started_ = false;

@@ -1,12 +1,11 @@
 mod worker;
 
 use anyhow::{Context, Result};
-use tokio::task::JoinSet;
 use tokio::time::timeout_at;
 use ydb::{
     Bytes, Codec, ConsumerBuilder, CreateTopicOptionsBuilder, PartitioningStrategy, QueryClient,
-    RetrySettings, TopicClient, TopicReaderOptions, TopicSelector, TopicWriterMessage,
-    TopicWriterOptions, TopicWriterTxOptionsBuilder,
+    TopicClient, TopicReaderOptions, TopicSelector, TopicWriterMessage, TopicWriterOptions,
+    TopicWriterTxOptionsBuilder,
 };
 
 use crate::config::{QueryTxWorkload, Scenario};
@@ -21,22 +20,29 @@ pub(crate) async fn run(
     scenario: &Scenario,
     workload: &QueryTxWorkload,
 ) -> Result<BenchmarkResult> {
-    let client = connection::connect(Some(workload.concurrent_transactions)).await?;
-    let client = client.clone_with_retry_settings(RetrySettings::dont_retry());
+    let client = connection::connect()
+        .query_session_pool_size(workload.concurrent_transactions)
+        .call()
+        .await?;
     let database = client.database();
-    let database = database.trim_end_matches('/');
-    let table_path = format!("{database}/{}", workload.table_name);
-    let topic_path = format!("{database}/{}", workload.topic_name);
+    let table_paths = (0..workload.concurrent_transactions)
+        .map(|worker_id| {
+            connection::resource_path(&database, &format!("{}-{worker_id}", workload.table_name))
+        })
+        .collect::<Vec<_>>();
+    let topic_path = connection::resource_path(&database, &workload.topic_name);
     let query_client = client.query_client();
     let mut topic_client = client.topic_client();
 
-    create_table(&query_client, &table_path).await?;
     let workload_result = async {
+        for table_path in &table_paths {
+            create_table(&query_client, table_path).await?;
+        }
         create_topic(&mut topic_client, &topic_path, workload).await?;
         initialize_chains(
             &query_client,
             &mut topic_client,
-            &table_path,
+            &table_paths,
             &topic_path,
             workload,
         )
@@ -44,7 +50,7 @@ pub(crate) async fn run(
         run_workload(
             query_client.clone(),
             topic_client.clone(),
-            table_path.clone(),
+            &table_paths,
             topic_path.clone(),
             scenario,
             workload,
@@ -54,10 +60,16 @@ pub(crate) async fn run(
     .await;
 
     let drop_topic_result = drop_topic(&mut topic_client, &topic_path).await;
-    let drop_table_result = drop_table(&query_client, &table_path).await;
+    let mut drop_tables_result = Ok(());
+    for table_path in &table_paths {
+        let drop_table_result = drop_table(&query_client, table_path).await;
+        if drop_tables_result.is_ok() {
+            drop_tables_result = drop_table_result;
+        }
+    }
     let result = workload_result?;
     drop_topic_result?;
-    drop_table_result?;
+    drop_tables_result?;
     Ok(result)
 }
 
@@ -102,48 +114,34 @@ async fn create_topic(
 async fn initialize_chains(
     query_client: &QueryClient,
     topic_client: &mut TopicClient,
-    table_path: &str,
+    table_paths: &[String],
     topic_path: &str,
     workload: &QueryTxWorkload,
 ) -> Result<()> {
-    let upsert = format!(
-        "UPSERT INTO `{table_path}` (id, payload)
-         VALUES ($id, $payload)"
-    );
-    let mut tasks = JoinSet::new();
+    for (worker_id, table_path) in table_paths.iter().enumerate() {
+        let row_id = 0;
+        let initial_payload = make_payload(workload.payload_size_bytes, row_id, 0);
+        let upsert = format!(
+            "UPSERT INTO `{table_path}` (id, payload)
+             VALUES ($id, $payload)"
+        );
+        query_client
+            .clone()
+            .exec(upsert)
+            .param("$id", row_id)
+            .param("$payload", initial_payload.clone())
+            .await?;
 
-    for worker_id in 0..workload.concurrent_transactions {
-        let row_id = worker_id as u64;
-        let mut initial_payload = payload::allocate(workload.payload_size_bytes);
-        write_payload_header(&mut initial_payload, row_id, 0);
-        let initial_payload = Bytes::from(initial_payload);
-        let mut query_client = query_client.clone();
-        let upsert = upsert.clone();
-        let mut topic_client = topic_client.clone();
-        let topic_path = topic_path.to_owned();
-        tasks.spawn(async move {
-            query_client
-                .exec(upsert)
-                .param("$id", row_id)
-                .param("$payload", initial_payload.clone())
-                .await?;
-
-            let options = TopicWriterOptions::builder()
-                .topic_path(topic_path)
-                .producer_id(format!("sdk-compare-query-tx-init-{worker_id}"))
-                .partitioning(PartitioningStrategy::PartitionId(worker_id as i64))
-                .build();
-            let writer = topic_client.create_writer_with_params(options).await?;
-            let message_data: Vec<u8> = initial_payload.into();
-            writer
-                .write_with_ack(TopicWriterMessage::builder().data(message_data).build())
-                .await?;
-            writer.stop().await
-        });
-    }
-
-    while let Some(joined) = tasks.join_next().await {
-        joined.context("QueryTx initialization task panicked or was cancelled")??;
+        let options = TopicWriterOptions::builder()
+            .topic_path(topic_path)
+            .producer_id(format!("sdk-compare-query-tx-init-{worker_id}"))
+            .partitioning(PartitioningStrategy::PartitionId(worker_id as i64))
+            .build();
+        let writer = topic_client.create_writer_with_params(options).await?;
+        writer
+            .write_with_ack(topic_message(initial_payload))
+            .await?;
+        writer.stop().await?;
     }
     Ok(())
 }
@@ -151,13 +149,13 @@ async fn initialize_chains(
 async fn run_workload(
     query_client: QueryClient,
     mut topic_client: TopicClient,
-    table_path: String,
+    table_paths: &[String],
     topic_path: String,
     scenario: &Scenario,
     workload: &QueryTxWorkload,
 ) -> Result<BenchmarkResult> {
-    let mut workers = Vec::with_capacity(workload.concurrent_transactions);
-    for worker_id in 0..workload.concurrent_transactions {
+    let mut workers = Vec::with_capacity(table_paths.len());
+    for (worker_id, table_path) in table_paths.iter().enumerate() {
         let options = TopicReaderOptions::builder()
             .consumer(workload.consumer_name.clone())
             .topic(
@@ -188,7 +186,7 @@ async fn run_workload(
     }
 
     let schedule = BenchmarkSchedule::from_execution(&scenario.execution);
-    let worker_run = worker::run(workers, schedule, workload);
+    let worker_run = worker::run(workers, schedule, workload.payload_size_bytes);
     let metrics = timeout_at(schedule.completion_deadline.into(), worker_run)
         .await
         .context("QueryTx benchmark did not complete before drain deadline")??;
@@ -205,9 +203,16 @@ async fn run_workload(
     ))
 }
 
-fn write_payload_header(data: &mut [u8], row_id: u64, sent_at_ns: u64) {
-    payload::write_timestamp(data, sent_at_ns);
+fn make_payload(payload_size_bytes: usize, row_id: u64, sent_at_ns: u64) -> Bytes {
+    let mut data = payload::allocate(payload_size_bytes);
+    payload::write_timestamp(&mut data, sent_at_ns);
     data[payload::HEADER_SIZE_BYTES..HEADER_SIZE_BYTES].copy_from_slice(&row_id.to_le_bytes());
+    Bytes::from(data)
+}
+
+fn topic_message(payload: Bytes) -> TopicWriterMessage {
+    let data: Vec<u8> = payload.into();
+    TopicWriterMessage::builder().data(data).build()
 }
 
 fn row_id(data: &[u8]) -> u64 {

@@ -11,7 +11,10 @@ use crate::result::{BenchmarkResult, QueryMetrics};
 use crate::schedule::BenchmarkSchedule;
 
 pub(crate) async fn run(scenario: &Scenario, workload: &QueryWorkload) -> Result<BenchmarkResult> {
-    let client = connection::connect(Some(workload.concurrent_requests)).await?;
+    let client = connection::connect()
+        .query_session_pool_size(workload.concurrent_requests)
+        .call()
+        .await?;
     let client = client.clone_with_retry_settings(RetrySettings::dont_retry());
     let request_payload = vec![FILL_BYTE; workload.payload_size_bytes];
     let query_clients = (0..workload.concurrent_requests)

@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "core/driver.h"
-#include "core/payload.h"
+#include "core/query_client.h"
 #include "core/schedule.h"
 #include "core/status.h"
 #include "payload.h"
@@ -25,26 +25,6 @@
 
 namespace sdk_compare {
 namespace {
-
-std::string resource_path(const NYdb::TDriver& driver,
-                          const std::string& name) {
-    auto database = driver.GetConfig().GetDatabase();
-    while (database.size() > 1 && database.back() == '/') {
-        database.pop_back();
-    }
-    return database + '/' + name;
-}
-
-NYdb::NQuery::TQueryClient make_query_client(NYdb::TDriver& driver,
-                                             const QueryTxWorkload& workload) {
-    const auto session_count =
-        static_cast<std::uint32_t>(workload.concurrent_transactions);
-    auto pool_settings = NYdb::NQuery::TSessionPoolSettings();
-    pool_settings.MaxActiveSessions(session_count).MinPoolSize(session_count);
-    auto client_settings = NYdb::NQuery::TClientSettings();
-    client_settings.SessionPoolSettings(pool_settings);
-    return NYdb::NQuery::TQueryClient(driver, client_settings);
-}
 
 void execute_query(NYdb::NQuery::TQueryClient& client,
                    const std::string& operation,
@@ -108,24 +88,22 @@ NYdb::NTopic::TWriteSessionSettings initial_writer_settings(
         .ProducerId("sdk-compare-query-tx-init-" + std::to_string(worker_id))
         .PartitionId(static_cast<std::uint32_t>(worker_id))
         .DirectWriteToPartition(false)
-        .Codec(NYdb::NTopic::ECodec::RAW)
-        .RetryPolicy(NYdb::NTopic::IRetryPolicy::GetNoRetryPolicy());
+        .Codec(NYdb::NTopic::ECodec::RAW);
     return settings;
 }
 
 void initialize_chains(NYdb::NQuery::TQueryClient& query_client,
                        NYdb::NTopic::TTopicClient& topic_client,
-                       const std::string& table_path,
+                       const std::vector<std::string>& table_paths,
                        const std::string& topic_path,
                        const QueryTxWorkload& workload) {
-    const auto upsert =
-        "UPSERT INTO `" + table_path + "` (id, payload) VALUES ($id, $payload)";
-    for (std::size_t worker_id = 0;
-         worker_id < workload.concurrent_transactions;
+    for (std::size_t worker_id = 0; worker_id < table_paths.size();
          ++worker_id) {
-        const auto row_id = static_cast<std::uint64_t>(worker_id);
-        auto payload = allocate_payload(workload.payload_size_bytes);
-        write_query_tx_header(payload, row_id, 0);
+        const auto row_id = std::uint64_t{0};
+        const auto upsert = "UPSERT INTO `" + table_paths[worker_id] +
+                            "` (id, payload) VALUES ($id, $payload)";
+        const auto payload =
+            make_query_tx_payload(workload.payload_size_bytes, row_id, 0);
         const auto parameters = NYdb::TParamsBuilder()
                                     .AddParam("$id")
                                     .Uint64(row_id)
@@ -165,7 +143,7 @@ NThreading::TFuture<QueryTxWorkerMeasurements> collect_worker_measurements(
 
 BenchmarkResult run_workload(NYdb::NQuery::TQueryClient& query_client,
                              NYdb::NTopic::TTopicClient& topic_client,
-                             const std::string& table_path,
+                             const std::vector<std::string>& table_paths,
                              const std::string& topic_path,
                              const Scenario& scenario,
                              const QueryTxWorkload& workload) {
@@ -177,11 +155,10 @@ BenchmarkResult run_workload(NYdb::NQuery::TQueryClient& query_client,
         workers.push_back(
             std::make_unique<QueryTxWorker>(query_client,
                                             topic_client,
-                                            table_path,
+                                            table_paths[worker_id],
                                             topic_path,
                                             workload.consumer_name,
                                             worker_id,
-                                            workload.concurrent_transactions,
                                             workload.payload_size_bytes));
     }
 
@@ -245,21 +222,32 @@ void preserve_error(std::exception_ptr& primary_error, Operation operation) {
 BenchmarkResult run_query_tx_benchmark(const Scenario& scenario,
                                        const QueryTxWorkload& workload) {
     BenchmarkDriver driver(scenario.execution);
-    auto query_client = make_query_client(driver.driver(), workload);
+    auto query_client = make_warmed_query_client(
+        driver.driver(), workload.concurrent_transactions);
     auto topic_client = NYdb::NTopic::TTopicClient(driver.driver());
-    const auto table_path = resource_path(driver.driver(), workload.table_name);
+    std::vector<std::string> table_paths;
+    table_paths.reserve(workload.concurrent_transactions);
+    for (std::size_t worker_id = 0;
+         worker_id < workload.concurrent_transactions;
+         ++worker_id) {
+        table_paths.push_back(resource_path(
+            driver.driver(),
+            workload.table_name + '-' + std::to_string(worker_id)));
+    }
     const auto topic_path = resource_path(driver.driver(), workload.topic_name);
 
-    create_table(query_client, table_path);
     std::optional<BenchmarkResult> result;
     std::exception_ptr primary_error;
     try {
+        for (const auto& table_path : table_paths) {
+            create_table(query_client, table_path);
+        }
         create_topic(topic_client, topic_path, workload);
         initialize_chains(
-            query_client, topic_client, table_path, topic_path, workload);
+            query_client, topic_client, table_paths, topic_path, workload);
         result = run_workload(query_client,
                               topic_client,
-                              table_path,
+                              table_paths,
                               topic_path,
                               scenario,
                               workload);
@@ -269,8 +257,10 @@ BenchmarkResult run_query_tx_benchmark(const Scenario& scenario,
 
     preserve_error(primary_error,
                    [&] { drop_topic(topic_client, topic_path); });
-    preserve_error(primary_error,
-                   [&] { drop_table(query_client, table_path); });
+    for (const auto& table_path : table_paths) {
+        preserve_error(primary_error,
+                       [&] { drop_table(query_client, table_path); });
+    }
     if (primary_error) {
         std::rethrow_exception(primary_error);
     }

@@ -27,16 +27,9 @@ impl WriterTaskSettings {
     }
 }
 
+#[derive(Default, derive_more::AddAssign)]
 pub(super) struct WriterMetrics {
     pub(super) write_ack: LatencyRecorder,
-}
-
-impl WriterMetrics {
-    fn new() -> Self {
-        Self {
-            write_ack: LatencyRecorder::new(),
-        }
-    }
 }
 
 pub(super) async fn open(
@@ -84,10 +77,10 @@ pub(super) async fn run(
         tasks.spawn(run_writer(writer, schedule, settings));
     }
 
-    let mut combined_metrics = WriterMetrics::new();
+    let mut combined_metrics = WriterMetrics::default();
     while let Some(joined) = tasks.join_next().await {
         let worker_metrics = joined.context("writer task panicked or was cancelled")??;
-        combined_metrics.write_ack.merge(&worker_metrics.write_ack);
+        combined_metrics += worker_metrics;
     }
 
     Ok(combined_metrics)
@@ -105,7 +98,7 @@ async fn run_writer(
         tokio::sync::mpsc::channel(settings.max_in_flight);
 
     let ack_recorder_task = tokio::spawn(async move {
-        let mut ack_latency = LatencyRecorder::new();
+        let mut ack_latency = LatencyRecorder::default();
 
         while let Some(pending_write) = pending_writes_rx.recv().await {
             let latency_start = pending_write.await?;

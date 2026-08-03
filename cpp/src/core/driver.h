@@ -2,6 +2,9 @@
 
 #include <ydb-cpp-sdk/client/driver/driver.h>
 
+#include <string>
+#include <string_view>
+
 namespace sdk_compare {
 
 struct Execution;
@@ -21,5 +24,7 @@ public:
 private:
     NYdb::TDriver driver_;
 };
+
+std::string resource_path(const NYdb::TDriver& driver, std::string_view name);
 
 }  // namespace sdk_compare

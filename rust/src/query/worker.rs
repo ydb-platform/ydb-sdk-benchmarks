@@ -21,33 +21,11 @@ FROM $rows
 FLATTEN LIST BY row_ids AS row_id;
 "#;
 
+#[derive(Default, derive_more::AddAssign)]
 pub(super) struct WorkerMetrics {
     pub(super) execute: LatencyRecorder,
     pub(super) rows: u64,
     pub(super) payload_bytes: u64,
-}
-
-impl WorkerMetrics {
-    fn new() -> Self {
-        Self {
-            execute: LatencyRecorder::new(),
-            rows: 0,
-            payload_bytes: 0,
-        }
-    }
-
-    fn record(&mut self, started_at: Instant, execution: QueryExecution) -> Result<()> {
-        self.execute.record(started_at.elapsed())?;
-        self.rows += execution.rows;
-        self.payload_bytes += execution.payload_bytes;
-        Ok(())
-    }
-
-    fn merge(&mut self, other: &Self) {
-        self.execute.merge(&other.execute);
-        self.rows += other.rows;
-        self.payload_bytes += other.payload_bytes;
-    }
 }
 
 struct QueryExecution {
@@ -71,10 +49,10 @@ pub(super) async fn run(
         ));
     }
 
-    let mut combined = WorkerMetrics::new();
+    let mut combined = WorkerMetrics::default();
     while let Some(joined) = tasks.join_next().await {
         let worker_metrics = joined.context("Query worker task panicked or was cancelled")??;
-        combined.merge(&worker_metrics);
+        combined += worker_metrics;
     }
     Ok(combined)
 }
@@ -85,7 +63,7 @@ async fn run_worker(
     schedule: BenchmarkSchedule,
     row_count: u64,
 ) -> Result<WorkerMetrics> {
-    let mut metrics = WorkerMetrics::new();
+    let mut metrics = WorkerMetrics::default();
     loop {
         let started_at = Instant::now();
         if started_at >= schedule.measurement_end {
@@ -94,7 +72,9 @@ async fn run_worker(
 
         let execution = execute_query(&mut query_client, &request_payload, row_count).await?;
         if schedule.is_measurement_instant(started_at) {
-            metrics.record(started_at, execution)?;
+            metrics.execute.record(started_at.elapsed())?;
+            metrics.rows += execution.rows;
+            metrics.payload_bytes += execution.payload_bytes;
         }
     }
     Ok(metrics)

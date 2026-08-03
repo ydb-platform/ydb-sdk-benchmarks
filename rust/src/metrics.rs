@@ -1,3 +1,4 @@
+use std::ops::AddAssign;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -12,25 +13,29 @@ pub(crate) struct LatencyRecorder {
     histogram: Histogram<u64>,
 }
 
-impl LatencyRecorder {
-    pub(crate) fn new() -> Self {
+impl Default for LatencyRecorder {
+    fn default() -> Self {
         let histogram =
             Histogram::new_with_bounds(LOWEST_LATENCY_US, HIGHEST_LATENCY_US, SIGNIFICANT_DIGITS)
                 .expect("latency histogram configuration is valid");
         Self { histogram }
     }
+}
 
+impl AddAssign for LatencyRecorder {
+    fn add_assign(&mut self, other: Self) {
+        self.histogram
+            .add(&other.histogram)
+            .expect("latency histograms have identical configurations");
+    }
+}
+
+impl LatencyRecorder {
     pub(crate) fn record(&mut self, latency: Duration) -> Result<()> {
         let latency_us = latency.as_micros().max(1) as u64;
         self.histogram
             .record(latency_us)
             .with_context(|| format!("latency {latency_us} us is outside histogram bounds"))
-    }
-
-    pub(crate) fn merge(&mut self, other: &Self) {
-        self.histogram
-            .add(&other.histogram)
-            .expect("latency histograms have identical configurations");
     }
 
     pub(crate) fn count(&self) -> u64 {

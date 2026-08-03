@@ -114,7 +114,7 @@ QueryTx {
     kind: "query_tx"
     topic_name: string
     consumer_name: string
-    table_name: string
+    table_name: string  # base name; each worker appends its numeric ID
     concurrent_transactions: integer
     payload_size_bytes: integer
 }
@@ -189,16 +189,17 @@ Latency {
 - `transactions_per_second`: successfully committed QueryTx transactions per
   measurement second.
 
-Each QueryTx worker owns one row-and-Topic chain. A transaction reads the
-current event and commits its consumer offset, deletes the table row named by
-that event, upserts the successor row, and publishes the successor event. The
-same payload is stored in the table and Topic. It starts with the successor
+Each QueryTx worker owns one table and one partition of the shared Topic. A
+transaction reads the current event and commits its consumer offset, deletes
+the row named by that event from the worker's table, upserts the successor row,
+and publishes the successor event. The same payload is stored in the table and
+Topic. It starts with the successor
 transaction submission time as an eight-byte, little-endian nanosecond offset
 from the benchmark schedule origin, followed by the successor row ID. The
-predecessor deletion keeps one live table row per worker instead of growing the
-table for the duration of the benchmark. QueryTx uses the SDK's interactive
-transaction API with retries disabled; any failed transaction fails the
-benchmark run.
+predecessor deletion keeps one live row in each worker table instead of growing
+the tables for the duration of the benchmark. QueryTx uses each SDK's native
+interactive-transaction retry helper; errors the SDK classifies as retriable
+repeat the complete transaction attempt.
 
 Lower latency and higher throughput are better. Compare only results produced
 from the same scenario and equivalent environments.

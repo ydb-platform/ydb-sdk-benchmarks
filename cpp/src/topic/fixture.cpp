@@ -11,15 +11,6 @@
 namespace sdk_compare {
 namespace {
 
-std::string build_topic_path(const NYdb::TDriver& driver,
-                             const TopicWorkload& workload) {
-    auto database = driver.GetConfig().GetDatabase();
-    while (database.size() > 1 && database.back() == '/') {
-        database.pop_back();
-    }
-    return database + '/' + workload.topic_name;
-}
-
 NYdb::NTopic::TCreateTopicSettings topic_settings(
     const TopicWorkload& workload) {
     const auto partition_count =
@@ -42,7 +33,7 @@ TopicFixture::TopicFixture(const Execution& execution,
                            const TopicWorkload& workload)
     : driver_(execution)
     , topic_client_(driver_.driver())
-    , topic_path_(build_topic_path(driver_.driver(), workload)) {
+    , topic_path_(resource_path(driver_.driver(), workload.topic_name)) {
     const auto status =
         topic_client_.CreateTopic(topic_path_, topic_settings(workload))
             .GetValueSync();

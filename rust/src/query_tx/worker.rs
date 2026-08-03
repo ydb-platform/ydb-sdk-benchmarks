@@ -3,14 +3,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use tokio::task::JoinSet;
 use ydb::{
-    Bytes, QueryClient, TopicClient, TopicReader, TopicWriterMessage, TopicWriterTxOptions,
-    Transaction, YdbError, closure,
+    QueryClient, TopicClient, TopicReader, TopicWriterTxOptions, Transaction, YdbError, closure,
 };
 
-use crate::config::QueryTxWorkload;
 use crate::metrics::LatencyRecorder;
 use crate::payload;
-use crate::query_tx::{row_id, write_payload_header};
+use crate::query_tx::{make_payload, row_id, topic_message};
 use crate::schedule::BenchmarkSchedule;
 
 pub(super) struct Worker {
@@ -39,45 +37,26 @@ impl Worker {
     }
 }
 
+#[derive(Default, derive_more::AddAssign)]
 pub(super) struct WorkerMetrics {
     pub(super) transaction: LatencyRecorder,
     pub(super) end_to_end: LatencyRecorder,
 }
 
-impl WorkerMetrics {
-    fn new() -> Self {
-        Self {
-            transaction: LatencyRecorder::new(),
-            end_to_end: LatencyRecorder::new(),
-        }
-    }
-
-    fn merge(&mut self, other: &Self) {
-        self.transaction.merge(&other.transaction);
-        self.end_to_end.merge(&other.end_to_end);
-    }
-}
-
 pub(super) async fn run(
     workers: Vec<Worker>,
     schedule: BenchmarkSchedule,
-    workload: &QueryTxWorkload,
+    payload_size_bytes: usize,
 ) -> Result<WorkerMetrics> {
     let mut tasks = JoinSet::new();
-    let worker_count = workers.len() as u64;
     for worker in workers {
-        tasks.spawn(run_worker(
-            worker,
-            schedule,
-            worker_count,
-            workload.payload_size_bytes,
-        ));
+        tasks.spawn(run_worker(worker, schedule, payload_size_bytes));
     }
 
-    let mut combined = WorkerMetrics::new();
+    let mut combined = WorkerMetrics::default();
     while let Some(joined) = tasks.join_next().await {
         let worker_metrics = joined.context("QueryTx worker task panicked or was cancelled")??;
-        combined.merge(&worker_metrics);
+        combined += worker_metrics;
     }
     Ok(combined)
 }
@@ -85,7 +64,6 @@ pub(super) async fn run(
 async fn run_worker(
     mut worker: Worker,
     schedule: BenchmarkSchedule,
-    worker_count: u64,
     payload_size_bytes: usize,
 ) -> Result<WorkerMetrics> {
     let replace = format!(
@@ -97,7 +75,7 @@ async fn run_worker(
         table = worker.table_path,
     );
     let measurement_start_ns = schedule.ns_at(schedule.measurement_start);
-    let mut metrics = WorkerMetrics::new();
+    let mut metrics = WorkerMetrics::default();
 
     loop {
         let started_at = Instant::now();
@@ -113,7 +91,6 @@ async fn run_worker(
                     &mut reader = &mut worker.reader,
                     &mut topic_client = &mut worker.topic_client,
                     &writer_options = &worker.writer_options,
-                    worker_count,
                     payload_size_bytes,
                     &schedule,
                 ],
@@ -127,11 +104,10 @@ async fn run_worker(
                         YdbError::Custom("QueryTx topic message has no payload".to_owned())
                     })?;
                     let previous_id = row_id(&input);
-                    let next_id = previous_id + *worker_count;
-                    let mut next_payload = payload::allocate(*payload_size_bytes);
+                    let next_id = previous_id + 1;
                     let successor_sent_at_ns = schedule.now_ns();
-                    write_payload_header(&mut next_payload, next_id, successor_sent_at_ns);
-                    let next_payload = Bytes::from(next_payload);
+                    let next_payload =
+                        make_payload(*payload_size_bytes, next_id, successor_sent_at_ns);
 
                     tx.exec(replace.as_str())
                         .param("$previous_id", previous_id)
@@ -142,18 +118,14 @@ async fn run_worker(
                     let mut writer = topic_client
                         .create_writer_tx_with_params(writer_options.clone(), tx)
                         .await?;
-                    let message_data: Vec<u8> = next_payload.into();
-                    writer
-                        .write(TopicWriterMessage::builder().data(message_data).build())
-                        .await?;
+                    writer.write(topic_message(next_payload)).await?;
 
                     let input_sent_at_ns = payload::read_timestamp(&input)
                         .map_err(|error| YdbError::Custom(error.to_string()))?;
                     Ok((input_sent_at_ns, input_received_at_ns))
                 }
             ))
-            .await
-            .map_err(anyhow::Error::msg)?;
+            .await?;
 
         if schedule.is_measurement_instant(started_at) {
             metrics.transaction.record(started_at.elapsed())?;
