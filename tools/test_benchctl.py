@@ -34,14 +34,21 @@ class BenchctlTests(unittest.TestCase):
             scenario = root / "topic.json"
             scenario.write_text("{}")
 
+            def write_report(run_dir: Path) -> Path:
+                report = run_dir / "topic.pdf"
+                report.write_bytes(b"report")
+                return report
+
             with (
                 patch("tools.benchctl.ROOT", root),
                 patch("tools.benchctl.collect"),
+                patch("tools.benchctl.report", side_effect=write_report),
             ):
-                run_dir = benchctl.compare(scenario, 3)
+                report = benchctl.compare(scenario, 3)
 
+            self.assertEqual(report.read_bytes(), b"report")
             self.assertEqual(
-                (root / "results/topic/latest").resolve(), run_dir.resolve()
+                (root / "results/topic/latest").resolve(), report.parent.resolve()
             )
             self.assertFalse((root / "results/incomplete").exists())
 
@@ -63,6 +70,23 @@ class BenchctlTests(unittest.TestCase):
             )
             self.assertEqual(actual, expected)
 
+    def test_failed_report_preserves_previous_pdf(self) -> None:
+        (benchctl.ROOT / ".cache").mkdir(exist_ok=True)
+        with TemporaryDirectory(prefix="report-test.", dir=benchctl.ROOT / ".cache") as temporary:
+            run_dir = Path(temporary)
+            raw_dir = run_dir / "raw"
+            raw_dir.mkdir()
+            (raw_dir / "rust.json").write_text(
+                '{"scenario": {"name": "topic"}}'
+            )
+            report = run_dir / "topic.pdf"
+            report.write_bytes(b"previous report")
+            with patch("tools.benchctl.subprocess.run", side_effect=OSError("typst failed")):
+                with self.assertRaises(OSError):
+                    benchctl.report(run_dir)
+            self.assertEqual(report.read_bytes(), b"previous report")
+            self.assertEqual(list(run_dir.glob(".report.*")), [])
+
     def test_rejects_wrong_result_shapes(self) -> None:
         with TemporaryDirectory() as temporary:
             result_path = Path(temporary) / "result.json"
@@ -73,6 +97,40 @@ class BenchctlTests(unittest.TestCase):
                     result_path.write_text(json.dumps(result))
                     with self.assertRaises(benchctl.BenchError):
                         benchctl.validate_result(result_path, "rust", {})
+
+    def test_renders_report(self) -> None:
+        latency = dict.fromkeys(("min", "max", "mean", "p50", "p95", "p99", "p99_9"), 40)
+        metric = {"count": 1, "latency_us": latency}
+        metrics = {
+            "topic.write_ack": metric,
+            "topic.end_to_end": metric,
+            "topic.commit_ack": metric,
+            "write_messages_per_second": 120,
+            "write_bytes_per_second": 120,
+            "read_messages_per_second": 120,
+            "read_bytes_per_second": 120,
+        }
+        result = {
+            "scenario": benchctl.read_json(benchctl.ROOT / "scenarios/topic-smoke.json"),
+            "implementation": {"language": "rust", "build_profile": "test"},
+            "metrics": metrics,
+        }
+
+        with TemporaryDirectory(prefix="report-test.", dir=benchctl.ROOT / ".cache") as temporary:
+            run_dir = Path(temporary)
+            raw_dir = run_dir / "raw"
+            raw_dir.mkdir()
+            (raw_dir / "rust.json").write_text(json.dumps(result))
+            result["implementation"]["language"] = "cpp"
+            (raw_dir / "cpp.json").write_text(json.dumps(result))
+            result["implementation"]["language"] = "go"
+            (raw_dir / "go.json").write_text(json.dumps(result))
+            report = benchctl.report(run_dir)
+
+            self.assertEqual(report.name, "topic-smoke.pdf")
+            self.assertGreater(report.stat().st_size, 0)
+            self.assertFalse((run_dir / "report.pdf").exists())
+            self.assertFalse((run_dir / "report-data.json").exists())
 
 
 if __name__ == "__main__":

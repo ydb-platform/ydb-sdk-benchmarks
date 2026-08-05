@@ -55,6 +55,7 @@
               sdkDepsPkgs.rapidjson
               sdkDepsPkgs.re2
               sdkDepsPkgs.snappy
+              pkgs.typst
               sdkDepsPkgs.xxHash
               sdkDepsPkgs.yasm
               sdkDepsPkgs.zlib

@@ -7,11 +7,17 @@ default:
 compare scenario="scenarios/topic-smoke.json" repeat="5":
     @python3 tools/benchctl.py compare {{ quote(scenario) }} {{ quote(repeat) }}
 
-# Test benchmark orchestration.
+# Regenerate the Typst report for a completed comparison.
+report run_dir:
+    @python3 tools/benchctl.py report {{ quote(run_dir) }}
+
+# Test benchmark orchestration and Typst report statistics.
 bench-tools-test:
+    @mkdir -p .cache
+    @typst compile --root . report/stats-test.typ .cache/report-stats-test.pdf
     @python3 -m unittest tools.test_benchctl
 
-# Run orchestration tests.
+# Run orchestration and report tests.
 test: bench-tools-test
 
 # Run the release Rust benchmark and emit result JSON on stdout.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run repeated SDK benchmark comparisons."""
+"""Run SDK comparisons and render their Typst reports."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -53,6 +54,7 @@ def compare(scenario: Path, repeat: int) -> Path:
     print(f"Artifacts: {run_dir}", file=sys.stderr)
 
     collect(scenario, repeat, run_dir)
+    report_name = report(run_dir).name
 
     scenario_dir.mkdir(parents=True, exist_ok=True)
     final_dir = scenario_dir / run_id
@@ -60,7 +62,7 @@ def compare(scenario: Path, repeat: int) -> Path:
     remove_if_empty(incomplete_dir)
     remove_if_empty(incomplete_dir.parent)
     replace_symlink(scenario_dir / "latest", run_id)
-    return final_dir
+    return final_dir / report_name
 
 
 def collect(scenario: Path, repeat: int, run_dir: Path) -> None:
@@ -148,6 +150,65 @@ def validate_result(path: Path, language: str, scenario: object) -> None:
         raise BenchError(f"{path}: missing metrics object")
 
 
+def report(run_dir: Path) -> Path:
+    run_dir = run_dir.resolve(strict=True)
+    try:
+        run_dir.relative_to(ROOT)
+    except ValueError as error:
+        raise BenchError(f"comparison directory must be inside the repository: {run_dir}") from error
+    result_paths = sorted((run_dir / "raw").glob("*.json"))
+    if not result_paths:
+        raise BenchError(f"no result JSON files found in {run_dir / 'raw'}")
+    results = [read_json(path) for path in result_paths]
+    scenario_name = report_scenario_name(results[0])
+
+    with tempfile.TemporaryDirectory(prefix=".report.", dir=run_dir) as temporary:
+        temporary = Path(temporary)
+        data_path = temporary / "data.json"
+        staged_report = temporary / "report.pdf"
+        data_path.write_text(
+            json.dumps(
+                {
+                    "generated_at": datetime.now(timezone.utc).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    ),
+                    "run_id": run_dir.name,
+                    "results": results,
+                }
+            )
+        )
+        typst_path = "/" + data_path.relative_to(ROOT).as_posix()
+        subprocess.run(
+            [
+                "typst",
+                "compile",
+                "--root",
+                ROOT,
+                "--input",
+                f"data={typst_path}",
+                ROOT / "report/report.typ",
+                staged_report,
+            ],
+            check=True,
+        )
+        report_path = run_dir / f"{scenario_name}.pdf"
+        (run_dir / "report-data.json").unlink(missing_ok=True)
+        os.replace(staged_report, report_path)
+        legacy_report = run_dir / "report.pdf"
+        if legacy_report != report_path:
+            legacy_report.unlink(missing_ok=True)
+    return report_path
+
+
+def report_scenario_name(result: object) -> str:
+    if not isinstance(result, dict) or not isinstance(result.get("scenario"), dict):
+        raise BenchError("report result must contain a scenario object")
+    name = result["scenario"].get("name")
+    if not isinstance(name, str) or not SAFE_NAME.fullmatch(name):
+        raise BenchError(f"invalid report scenario name: {name!r}")
+    return name
+
+
 def read_json(path: Path) -> object:
     with path.open() as source:
         return json.load(source)
@@ -161,8 +222,12 @@ def main() -> int:
             if repeat <= 0:
                 raise BenchError("repeat must be a positive integer")
             output = compare(Path(arguments[1]), repeat)
+        elif len(arguments) == 2 and arguments[0] == "report":
+            output = report(Path(arguments[1]))
         else:
-            raise BenchError("usage: benchctl.py compare SCENARIO REPEAT")
+            raise BenchError(
+                "usage: benchctl.py compare SCENARIO REPEAT | report RUN_DIR"
+            )
     except (BenchError, OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
