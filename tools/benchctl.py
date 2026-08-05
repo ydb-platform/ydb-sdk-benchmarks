@@ -21,13 +21,24 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 class Sdk(NamedTuple):
     language: str
     name: str
-    build_recipe: str
     binary: str
 
 
 SDKS = (
-    Sdk("rust", "Rust", "rust-build", "rust/target/release/ydb-sdk-compare-rust"),
-    Sdk("cpp", "C++", "cpp-build", "cpp/build/native/ydb-sdk-compare"),
+    Sdk(
+        "rust",
+        "Rust",
+        os.environ.get(
+            "BENCHMARK_RUST_BINARY", "rust/target/release/ydb-sdk-compare-rust"
+        ),
+    ),
+    Sdk(
+        "cpp",
+        "C++",
+        os.environ.get(
+            "BENCHMARK_CPP_BINARY", "cpp/build/native/ydb-sdk-compare"
+        ),
+    ),
 )
 
 
@@ -72,10 +83,6 @@ def collect(scenario: Path, repeat: int, run_dir: Path) -> None:
     raw_dir.mkdir()
     logs_dir.mkdir()
     shutil.copy2(scenario, archived_scenario)
-
-    for sdk in SDKS:
-        print(f"Building {sdk.name} benchmark", file=sys.stderr)
-        subprocess.run(["just", sdk.build_recipe], cwd=ROOT, check=True)
 
     expected_scenario = read_json(archived_scenario)
     for repetition in range(1, repeat + 1):

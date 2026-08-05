@@ -43,6 +43,10 @@ FetchContent_MakeAvailable(
     ydb_cpp_sdk
 )
 
+# YDB SDK 3.21.0 uses syscall(2) without including its glibc declaration.
+target_compile_definitions(contrib-libs-libc_compat PRIVATE _GNU_SOURCE)
+target_compile_options(contrib-libs-libc_compat PRIVATE -include unistd.h)
+
 add_executable(ydb-sdk-compare
     src/main.cpp
     src/core/driver.cpp
@@ -82,6 +86,15 @@ target_compile_options(ydb-sdk-compare PRIVATE
     -Wpedantic
     -Werror
 )
+
+# GCC diagnoses two constructs in YDB SDK 3.21.0 headers. Keep them visible
+# without letting third-party warnings defeat -Werror for the benchmark itself.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(ydb-sdk-compare PRIVATE
+        -Wno-error=changes-meaning
+        -Wno-error=redundant-move
+    )
+endif()
 
 if(SDK_COMPARE_SANITIZERS)
     target_compile_options(ydb-sdk-compare PRIVATE

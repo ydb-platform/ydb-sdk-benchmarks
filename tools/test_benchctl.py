@@ -16,10 +16,7 @@ class BenchctlTests(unittest.TestCase):
             run_dir = directory / "run"
             run_dir.mkdir()
 
-            with (
-                patch("tools.benchctl.subprocess.run"),
-                patch("tools.benchctl.run_once") as run_once,
-            ):
+            with patch("tools.benchctl.run_once") as run_once:
                 benchctl.collect(scenario, 1, run_dir)
 
             archived_scenario = run_dir / "scenario.json"
@@ -55,7 +52,7 @@ class BenchctlTests(unittest.TestCase):
     def test_rotates_three_sdks(self) -> None:
         names = ("rust", "cpp", "go")
         sdks = tuple(
-            benchctl.Sdk(name, name, "build", "binary") for name in names
+            benchctl.Sdk(name, name, "binary") for name in names
         )
         expected_orders = (
             ("rust", "cpp", "go"),

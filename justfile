@@ -4,7 +4,7 @@ default:
     @just --list
 
 # Run repeated measurements for every configured SDK and preserve their results.
-compare scenario="scenarios/topic-smoke.json" repeat="5":
+compare scenario="scenarios/topic-smoke.json" repeat="5": rust-build cpp-build
     @python3 tools/benchctl.py compare {{ quote(scenario) }} {{ quote(repeat) }}
 
 # Regenerate the Typst report for a completed comparison.
