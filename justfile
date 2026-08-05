@@ -3,52 +3,25 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# Record a named benchmark run. Defaults to the topic smoke scenario.
-run name scenario="scenarios/topic-smoke.json":
-    #!/usr/bin/env bash
-    set -euo pipefail
+# Run repeated measurements for every configured SDK and preserve their results.
+compare scenario="scenarios/topic-smoke.json" repeat="5":
+    @python3 tools/benchctl.py compare {{ quote(scenario) }} {{ quote(repeat) }}
 
-    repo_root="$(git rev-parse --show-toplevel)"
-    cd "$repo_root"
+# Test benchmark orchestration.
+bench-tools-test:
+    @python3 -m unittest tools.test_benchctl
 
-    name={{ quote(name) }}
-    scenario={{ quote(scenario) }}
-    if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-        echo "run name must start with an alphanumeric character and contain only letters, numbers, '.', '_' or '-': $name" >&2
-        exit 2
-    fi
-    if [[ ! -f "$scenario" ]]; then
-        echo "scenario does not exist: $scenario" >&2
-        exit 2
-    fi
-
-    timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    run_name="${name}-${timestamp}"
-    results_dir="$repo_root/results"
-    run_dir="$results_dir/$run_name"
-    mkdir -p "$results_dir"
-    if [[ -e "$run_dir" ]]; then
-        echo "result run already exists: $run_dir" >&2
-        exit 2
-    fi
-
-    staging_dir="$(mktemp -d "$results_dir/.${run_name}.XXXXXX")"
-    cleanup() {
-        rm -rf -- "$staging_dir"
-    }
-    trap cleanup EXIT
-
-    just _record-results "$scenario" "$staging_dir"
-    mv -- "$staging_dir" "$run_dir"
-    trap - EXIT
-
-    ln -sfn "$run_name" "$results_dir/latest"
-    echo "$run_dir"
+# Run orchestration tests.
+test: bench-tools-test
 
 # Run the release Rust benchmark and emit result JSON on stdout.
 rust-run scenario="scenarios/topic-smoke.json":
     @bash scripts/run-benchmark {{ quote(scenario) }} \
         cargo run --quiet --release --manifest-path rust/Cargo.toml --
+
+# Build the release Rust benchmark without running it.
+rust-build:
+    @cargo build --quiet --release --manifest-path rust/Cargo.toml
 
 # Build the release benchmark and its local YDB C++ SDK.
 cpp-build:
@@ -90,12 +63,3 @@ _cpp-native-build preset:
 _cpp-native-run preset scenario:
     @bash scripts/run-benchmark {{ quote(scenario) }} \
         cpp/build/{{ preset }}/ydb-sdk-compare
-
-_record-results scenario output_dir:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    scenario={{ quote(scenario) }}
-    output_dir={{ quote(output_dir) }}
-    just rust-run "$scenario" > "$output_dir/rust.json"
-    just cpp-run "$scenario" > "$output_dir/cpp.json"
