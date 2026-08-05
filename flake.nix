@@ -1,5 +1,5 @@
 {
-  description = "Development environment for YDB SDK comparison benchmarks";
+  description = "Native environment for the YDB C++ SDK dependency stack";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";

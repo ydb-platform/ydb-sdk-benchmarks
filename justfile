@@ -1,5 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Native developer commands. Nix supplies the YDB C++ SDK dependency stack.
+
 default:
     @just --list
 
