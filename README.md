@@ -3,38 +3,78 @@
 Run the same workload against the same YDB through different SDKs. A benchmark
 reads one scenario JSON and prints one result JSON.
 
-## Run
+## Compare the SDKs
 
-From the repository root:
-
-Record a named run using the smoke scenario:
-
-```bash
-just run baseline
-```
-
-Pass another scenario when needed:
+Enter the reproducible development environment and run five independent
+processes per SDK:
 
 ```bash
-just run baseline scenarios/topic-multi-thread.json
-just run query-baseline scenarios/query-smoke.json
+nix develop .#cpp
+just compare scenarios/query-single-thread.json
 ```
 
-Each run is stored under `results/<name>-<UTC timestamp>/`. The
-`results/latest` symlink points to the most recently completed run:
+Pass a different repetition count as the second argument:
+
+```bash
+just compare scenarios/topic-multi-thread.json 10
+```
+
+Every configured benchmark is built once. Each repetition runs the SDKs
+sequentially, rotating which SDK runs first to balance execution position. A
+successful comparison prints the generated PDF path and stores its artifacts
+under the scenario name:
 
 ```text
 results/
-├── baseline-20260731T142530Z/
-│   ├── rust.json
-│   └── cpp.json
-├── query-baseline-20260731T143012Z/
-│   ├── rust.json
-│   └── cpp.json
-└── latest -> query-baseline-20260731T143012Z
+└── query-single-thread/
+    ├── 20260803T120000Z-42117/
+    │   ├── raw/
+    │   │   ├── rust-001.json
+    │   │   ├── cpp-001.json
+    │   │   └── ...
+    │   ├── logs/
+    │   │   ├── rust-001.stderr.log
+    │   │   ├── cpp-001.stderr.log
+    │   │   └── ...
+    │   ├── scenario.json
+    │   └── query-single-thread.pdf
+    └── latest -> 20260803T120000Z-42117
 ```
 
-Each recorded run contains Rust and C++ results for the selected workload.
+The PDF gives every SDK its own column with the median and minimum–maximum run
+range. “Best” names the leading SDK and its margin over the runner-up: higher
+throughput or lower latency. Reports accept any two or more implementations as
+long as every implementation has the same scenario and run count. The complete
+scenario is embedded in the report.
+
+Raw native JSON remains the source of truth. Regenerate the PDF from it at any
+time:
+
+```bash
+just report results/query-single-thread/latest
+```
+
+The run directory becomes `latest` only after every native run and Typst
+compilation succeed. Work starts under
+`results/incomplete/<scenario>/<run-id>/` and moves into the scenario directory
+only after success. A failed or interrupted comparison leaves its diagnostics
+under `results/incomplete/` without cluttering completed runs or replacing
+`latest`.
+
+Benchmark orchestration uses the Python standard library; report rendering uses
+Typst. Both are provided by the Nix development environment. There is no Python
+environment to install and no downloaded Typst package.
+
+Use a `*-smoke.json` scenario and one repetition to verify the setup quickly:
+
+```bash
+just compare scenarios/topic-smoke.json 1
+```
+
+Use the corresponding `*-single-thread.json` or `*-multi-thread.json` scenario
+for measurements.
+
+## Run individual measurements
 
 Run only the Rust implementation and emit its result JSON on stdout:
 
@@ -49,11 +89,6 @@ Run only the C++ implementation and emit its result JSON on stdout:
 nix develop .#cpp
 just cpp-run scenarios/topic-smoke.json
 ```
-
-Use a `*-smoke.json` scenario to verify the setup. Use the corresponding
-`*-single-thread.json` or `*-multi-thread.json` scenario for measurements.
-
-View the latest metrics with `jq .metrics results/latest/*.json`.
 
 ## YDB connection
 
