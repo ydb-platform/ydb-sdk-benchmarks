@@ -7,10 +7,10 @@ use tokio::task::JoinSet;
 use tokio::time::sleep_until;
 use ydb::{PartitioningStrategy, TopicClient, TopicWriter, TopicWriterMessage, TopicWriterOptions};
 
-use super::{AckLatencyStart, BenchmarkSchedule};
 use crate::config::TopicWorkload;
 use crate::metrics::LatencyRecorder;
 use crate::payload;
+use crate::schedule::{AckLatencyStart, BenchmarkSchedule};
 
 #[derive(Clone, Copy)]
 struct WriterTaskSettings {
@@ -27,16 +27,9 @@ impl WriterTaskSettings {
     }
 }
 
+#[derive(Default, derive_more::AddAssign)]
 pub(super) struct WriterMetrics {
     pub(super) write_ack: LatencyRecorder,
-}
-
-impl WriterMetrics {
-    fn new() -> Self {
-        Self {
-            write_ack: LatencyRecorder::new(),
-        }
-    }
 }
 
 pub(super) async fn open(
@@ -53,7 +46,7 @@ pub(super) async fn open(
                 .topic_path(topic_path)
                 .producer_id(format!("sdk-compare-writer-{partition_id}-{writer_index}"))
                 .partitioning(PartitioningStrategy::PartitionId(i64::from(partition_id)))
-                .write_request_messages_chunk_size(workload.write_batch_max_messages)
+                .write_request_messages_chunk_size(workload.write_batch_message_limit())
                 .write_request_send_messages_period(Duration::from_millis(
                     workload.write_batch_max_delay_ms,
                 ))
@@ -84,10 +77,10 @@ pub(super) async fn run(
         tasks.spawn(run_writer(writer, schedule, settings));
     }
 
-    let mut combined_metrics = WriterMetrics::new();
+    let mut combined_metrics = WriterMetrics::default();
     while let Some(joined) = tasks.join_next().await {
         let worker_metrics = joined.context("writer task panicked or was cancelled")??;
-        combined_metrics.write_ack.merge(&worker_metrics.write_ack);
+        combined_metrics += worker_metrics;
     }
 
     Ok(combined_metrics)
@@ -105,7 +98,7 @@ async fn run_writer(
         tokio::sync::mpsc::channel(settings.max_in_flight);
 
     let ack_recorder_task = tokio::spawn(async move {
-        let mut ack_latency = LatencyRecorder::new();
+        let mut ack_latency = LatencyRecorder::default();
 
         while let Some(pending_write) = pending_writes_rx.recv().await {
             let latency_start = pending_write.await?;

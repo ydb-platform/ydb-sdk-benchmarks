@@ -1,0 +1,17 @@
+{
+  "name": "query-tx-smoke",
+  "execution": {
+    "worker_threads": 1,
+    "warmup_seconds": 1,
+    "measurement_seconds": 2,
+    "drain_timeout_seconds": 10
+  },
+  "workload": {
+    "kind": "query_tx",
+    "topic_name": "sdk-compare-query-tx-smoke-topic",
+    "consumer_name": "sdk-compare-query-tx-consumer",
+    "table_name": "sdk-compare-query-tx-smoke-table",
+    "concurrent_transactions": 1,
+    "payload_size_bytes": 1024
+  }
+}

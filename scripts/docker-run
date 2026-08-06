@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+command_name="${1:-}"
+case "$command_name" in
+    compare | rust-run | cpp-run)
+        needs_ydb=1
+        ;;
+    report | test)
+        needs_ydb=0
+        ;;
+    *)
+        echo "usage: $0 compare SCENARIO REPEAT | report RUN_DIR | test | rust-run [SCENARIO] | cpp-run [SCENARIO]" >&2
+        exit 2
+        ;;
+esac
+
+if (( ! needs_ydb )) || [[ "${BENCHMARK_LOCAL_YDB:-0}" == 1 ]]; then
+    environment_file=
+elif [[ -n "${BENCHMARK_ENV_FILE:-}" ]]; then
+    environment_file="$BENCHMARK_ENV_FILE"
+elif [[ -f .env.local ]]; then
+    environment_file=.env.local
+elif [[ -f .envrc.local ]]; then
+    environment_file=.envrc.local
+else
+    environment_file=
+fi
+
+if [[ -n "$environment_file" ]]; then
+    if [[ ! -r "$environment_file" ]]; then
+        echo "environment file is not readable: $environment_file" >&2
+        exit 2
+    fi
+    set -a
+    # shellcheck disable=SC1090
+    source "$environment_file"
+    set +a
+fi
+
+if (( needs_ydb )) && [[ "${BENCHMARK_LOCAL_YDB:-0}" == 1 ]]; then
+    unset YDB_CONNECTION_STRING
+    unset YDB_ACCESS_TOKEN_CREDENTIALS
+    unset YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS
+    unset YDB_METADATA_CREDENTIALS
+    unset YDB_ANONYMOUS_CREDENTIALS
+fi
+
+docker_options=(
+    run
+    --rm
+    --user "$(id -u):$(id -g)"
+    --env HOME=/tmp
+    --volume "$repo_root:/workspace"
+    --workdir /workspace
+)
+
+if (( needs_ydb )); then
+    docker_options+=(
+        --env YDB_CONNECTION_STRING
+        --env YDB_ACCESS_TOKEN_CREDENTIALS
+        --env YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS
+        --env YDB_METADATA_CREDENTIALS
+        --env YDB_ANONYMOUS_CREDENTIALS
+    )
+
+    if [[ -z "${YDB_CONNECTION_STRING:-}" ]]; then
+        export YDB_CONNECTION_STRING=grpc://ydb:2136/local
+        export YDB_ANONYMOUS_CREDENTIALS=1
+        docker compose --project-directory "$repo_root" up --detach --wait ydb
+        docker_options+=(--network ydb-sdk-benchmarks-network)
+    fi
+
+    if [[ -n "${YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS:-}" ]]; then
+        key_file="$YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS"
+        if [[ ! -f "$key_file" ]]; then
+            echo "service account key does not exist: $key_file" >&2
+            exit 2
+        fi
+        if [[ "$key_file" = /* ]]; then
+            docker_options+=(--volume "$key_file:$key_file:ro")
+        else
+            export YDB_SERVICE_ACCOUNT_KEY_FILE_CREDENTIALS="/workspace/$key_file"
+        fi
+    fi
+fi
+
+image="${BENCHMARK_IMAGE:-ydb-sdk-benchmarks:local}"
+exec docker "${docker_options[@]}" "$image" "$@"

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# < 2 )); then
+    echo "usage: $0 <scenario.json> <command> [argument ...]" >&2
+    exit 2
+fi
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+scenario="$1"
+shift
+if [[ ! -f "$scenario" ]]; then
+    echo "scenario does not exist: $scenario" >&2
+    exit 2
+fi
+
+if [[ -z "${YDB_CONNECTION_STRING:-}" ]]; then
+    export YDB_CONNECTION_STRING=grpc://localhost:2136/local
+    export YDB_ANONYMOUS_CREDENTIALS=1
+fi
+if [[ "$YDB_CONNECTION_STRING" == "grpc://localhost:2136/local" ]]; then
+    if ! nc -z localhost 2136 >/dev/null 2>&1; then
+        docker compose --project-directory "$repo_root" up -d --wait ydb >&2
+    fi
+fi
+
+exec "$@" "$scenario"

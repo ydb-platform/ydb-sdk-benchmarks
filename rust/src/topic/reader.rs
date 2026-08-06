@@ -5,28 +5,15 @@ use tokio::task::JoinSet;
 use tokio::time::sleep_until;
 use ydb::{TopicClient, TopicReader, TopicReaderMessage, TopicReaderOptions, TopicSelector};
 
-use super::{AckLatencyStart, BenchmarkSchedule};
 use crate::config::TopicWorkload;
 use crate::metrics::LatencyRecorder;
 use crate::payload;
+use crate::schedule::{AckLatencyStart, BenchmarkSchedule};
 
+#[derive(Default, derive_more::AddAssign)]
 pub(super) struct ReaderMetrics {
     pub(super) end_to_end: LatencyRecorder,
     pub(super) commit_ack: LatencyRecorder,
-}
-
-impl ReaderMetrics {
-    fn new() -> Self {
-        Self {
-            end_to_end: LatencyRecorder::new(),
-            commit_ack: LatencyRecorder::new(),
-        }
-    }
-
-    fn merge(&mut self, other: &Self) {
-        self.end_to_end.merge(&other.end_to_end);
-        self.commit_ack.merge(&other.commit_ack);
-    }
 }
 
 pub(super) async fn open(
@@ -58,10 +45,10 @@ pub(super) async fn run(
         tasks.spawn(run_reader(reader, schedule));
     }
 
-    let mut combined_metrics = ReaderMetrics::new();
+    let mut combined_metrics = ReaderMetrics::default();
     while let Some(joined) = tasks.join_next().await {
         let worker_metrics = joined.context("reader task panicked or was cancelled")??;
-        combined_metrics.merge(&worker_metrics);
+        combined_metrics += worker_metrics;
     }
 
     Ok(combined_metrics)
@@ -74,7 +61,7 @@ async fn run_reader(mut reader: TopicReader, schedule: BenchmarkSchedule) -> Res
     // Ordered commit acknowledgements must not backpressure message delivery.
     let (pending_commits_tx, mut pending_commits_rx) = tokio::sync::mpsc::unbounded_channel();
     let ack_recorder_task = tokio::spawn(async move {
-        let mut commit_ack = LatencyRecorder::new();
+        let mut commit_ack = LatencyRecorder::default();
 
         while let Some(pending_commit) = pending_commits_rx.recv().await {
             let latency_start = pending_commit.await?;
@@ -87,7 +74,7 @@ async fn run_reader(mut reader: TopicReader, schedule: BenchmarkSchedule) -> Res
         anyhow::Ok(commit_ack)
     });
 
-    let mut end_to_end = LatencyRecorder::new();
+    let mut end_to_end = LatencyRecorder::default();
 
     loop {
         let batch = tokio::select! {

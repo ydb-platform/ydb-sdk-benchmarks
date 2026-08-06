@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::payload::HEADER_SIZE_BYTES;
+use crate::query_tx;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -71,12 +72,16 @@ impl Execution {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Workload {
     Topic(TopicWorkload),
+    Query(QueryWorkload),
+    QueryTx(QueryTxWorkload),
 }
 
 impl Workload {
     fn validate(&self) -> Result<()> {
         match self {
             Self::Topic(topic) => topic.validate(),
+            Self::Query(query) => query.validate(),
+            Self::QueryTx(query_tx) => query_tx.validate(),
         }
     }
 }
@@ -91,7 +96,7 @@ pub(crate) struct TopicWorkload {
     pub(crate) reader_count: usize,
     pub(crate) message_size_bytes: usize,
     pub(crate) max_in_flight_per_writer: usize,
-    pub(crate) write_batch_max_messages: usize,
+    pub(crate) write_batch_target_bytes: usize,
     pub(crate) write_batch_max_delay_ms: u64,
     pub(crate) partition_write_speed_bytes_per_second: i64,
 }
@@ -127,8 +132,12 @@ impl TopicWorkload {
             "max_in_flight_per_writer must be greater than zero"
         );
         ensure!(
-            self.write_batch_max_messages > 0,
-            "write_batch_max_messages must be greater than zero"
+            self.write_batch_target_bytes > 0,
+            "write_batch_target_bytes must be greater than zero"
+        );
+        ensure!(
+            self.max_in_flight_per_writer >= self.write_batch_message_limit(),
+            "max_in_flight_per_writer must be at least the derived write batch message limit"
         );
         ensure!(
             self.write_batch_max_delay_ms > 0,
@@ -137,6 +146,75 @@ impl TopicWorkload {
         ensure!(
             self.partition_write_speed_bytes_per_second > 0,
             "partition_write_speed_bytes_per_second must be greater than zero"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn write_batch_message_limit(&self) -> usize {
+        self.write_batch_target_bytes
+            .div_ceil(self.message_size_bytes)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QueryWorkload {
+    pub(crate) concurrent_requests: usize,
+    pub(crate) row_count: u64,
+    pub(crate) payload_size_bytes: usize,
+}
+
+impl QueryWorkload {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.concurrent_requests > 0,
+            "concurrent_requests must be greater than zero"
+        );
+        ensure!(self.row_count > 0, "row_count must be greater than zero");
+        ensure!(
+            self.payload_size_bytes > 0,
+            "payload_size_bytes must be greater than zero"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QueryTxWorkload {
+    pub(crate) topic_name: String,
+    pub(crate) consumer_name: String,
+    pub(crate) table_name: String,
+    pub(crate) concurrent_transactions: usize,
+    pub(crate) payload_size_bytes: usize,
+}
+
+impl QueryTxWorkload {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.topic_name.trim().is_empty(),
+            "topic_name must not be empty"
+        );
+        ensure!(
+            !self.consumer_name.trim().is_empty(),
+            "consumer_name must not be empty"
+        );
+        ensure!(
+            !self.table_name.trim().is_empty(),
+            "table_name must not be empty"
+        );
+        ensure!(
+            !self.table_name.contains('`'),
+            "table_name must not contain a backtick"
+        );
+        ensure!(
+            self.concurrent_transactions > 0,
+            "concurrent_transactions must be greater than zero"
+        );
+        ensure!(
+            self.payload_size_bytes >= query_tx::HEADER_SIZE_BYTES,
+            "payload_size_bytes must be at least {}",
+            query_tx::HEADER_SIZE_BYTES
         );
         Ok(())
     }

@@ -1,0 +1,8 @@
+.git
+.cache
+.direnv
+.env*
+compile_commands.json
+cpp/build
+results
+rust/target

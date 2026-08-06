@@ -7,17 +7,41 @@ use crate::metrics::LatencyMetric;
 pub(crate) struct BenchmarkResult {
     scenario: Scenario,
     implementation: Implementation,
-    metrics: TopicMetrics,
+    metrics: BenchmarkMetrics,
 }
 
 impl BenchmarkResult {
-    pub(crate) fn new(scenario: Scenario, metrics: TopicMetrics) -> Self {
+    pub(crate) fn topic(scenario: Scenario, metrics: TopicMetrics) -> Self {
         Self {
             scenario,
             implementation: Implementation::rust(),
-            metrics,
+            metrics: BenchmarkMetrics::Topic(metrics),
         }
     }
+
+    pub(crate) fn query(scenario: Scenario, metrics: QueryMetrics) -> Self {
+        Self {
+            scenario,
+            implementation: Implementation::rust(),
+            metrics: BenchmarkMetrics::Query(metrics),
+        }
+    }
+
+    pub(crate) fn query_tx(scenario: Scenario, metrics: QueryTxMetrics) -> Self {
+        Self {
+            scenario,
+            implementation: Implementation::rust(),
+            metrics: BenchmarkMetrics::QueryTx(metrics),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum BenchmarkMetrics {
+    Topic(TopicMetrics),
+    Query(QueryMetrics),
+    QueryTx(QueryTxMetrics),
 }
 
 #[derive(Debug, Serialize)]
@@ -51,4 +75,22 @@ pub(crate) struct TopicMetrics {
     pub(crate) write_bytes_per_second: f64,
     pub(crate) read_messages_per_second: f64,
     pub(crate) read_bytes_per_second: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct QueryMetrics {
+    #[serde(rename = "query.execute")]
+    pub(crate) execute: LatencyMetric,
+    pub(crate) queries_per_second: f64,
+    pub(crate) rows_per_second: f64,
+    pub(crate) payload_bytes_per_second: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct QueryTxMetrics {
+    #[serde(rename = "query_tx.transaction")]
+    pub(crate) transaction: LatencyMetric,
+    #[serde(rename = "query_tx.end_to_end")]
+    pub(crate) end_to_end: LatencyMetric,
+    pub(crate) transactions_per_second: f64,
 }

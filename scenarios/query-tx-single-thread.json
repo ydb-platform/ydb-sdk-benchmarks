@@ -1,0 +1,17 @@
+{
+  "name": "query-tx-single-thread",
+  "execution": {
+    "worker_threads": 1,
+    "warmup_seconds": 15,
+    "measurement_seconds": 60,
+    "drain_timeout_seconds": 30
+  },
+  "workload": {
+    "kind": "query_tx",
+    "topic_name": "sdk-compare-query-tx-single-thread-topic",
+    "consumer_name": "sdk-compare-query-tx-consumer",
+    "table_name": "sdk-compare-query-tx-single-thread-table",
+    "concurrent_transactions": 4,
+    "payload_size_bytes": 1024
+  }
+}

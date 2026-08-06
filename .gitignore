@@ -1,5 +1,7 @@
 .cache/
+__pycache__/
 /.direnv/
+/.env.local
 /.envrc.local
 /compile_commands.json
 /cpp/build/

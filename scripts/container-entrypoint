@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-}" in
+    compare | report)
+        exec python3 tools/benchctl.py "$@"
+        ;;
+    test)
+        mkdir -p .cache
+        typst compile --root . report/stats-test.typ .cache/report-stats-test.pdf
+        exec python3 -m unittest tools.test_benchctl
+        ;;
+    rust-run)
+        shift
+        exec bash scripts/run-benchmark "${1:-scenarios/topic-smoke.json}" /opt/benchmarks/rust
+        ;;
+    cpp-run)
+        shift
+        exec bash scripts/run-benchmark "${1:-scenarios/topic-smoke.json}" /opt/benchmarks/cpp
+        ;;
+    *)
+        echo "usage: benchmark compare SCENARIO REPEAT | report RUN_DIR | test | rust-run [SCENARIO] | cpp-run [SCENARIO]" >&2
+        exit 2
+        ;;
+esac
